@@ -83,6 +83,9 @@ final class MarketDiagnostic {
             if(child!=null)try{visit(child,path+"/"+i,depth+1,rows,c);}finally{child.recycle();}
         }
     }
+    static JSONArray snapshot(AccessibilityNodeInfo root)throws Exception {
+        JSONArray nodes=new JSONArray();visit(root,"0",0,nodes,new Counter());return nodes;
+    }
     static synchronized String capture(Context ctx,AccessibilityNodeInfo root,String source,String favorite,String version) {
         if(root==null||root.getPackageName()==null||!PACKAGE.contentEquals(root.getPackageName()))
             return "Relevé refusé : écran Ricardo non confirmé";
