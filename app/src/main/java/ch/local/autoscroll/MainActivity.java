@@ -33,6 +33,7 @@ public class MainActivity extends Activity {
   secondary("Partager seulement nouveautés et variations",()->shareMarket("delta"));
   secondary("Importer les recommandations ChatGPT  ›",()->importRecommendations());
   secondary("Mes recommandations  ›",()->marketList("recommended",0));
+  secondary("Partager les recommandations et fiches avec ChatGPT",()->shareMarket("recommended"));
   secondary("Rechercher et filtrer les annonces  ›",()->filterMarket());
   secondary("Nouvelles annonces  ›",()->marketList("new",0));
   secondary("Variations de prix  ›",()->marketList("changes",0));
