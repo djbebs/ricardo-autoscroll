@@ -22,14 +22,15 @@ final class MarketCollector {
     static String diagnostic(Context c){return c.getSharedPreferences("market_v62",0).getString("collector_diag",live());}
     static void failure(Context c,String reason){final long s=session;if(s==0)return;worker.execute(()->{if(sessionId(c)==s){errors++;saveStats(c);android.util.Log.w("MarketCollector",reason);}});}
     private static void saveStats(Context c){c.getSharedPreferences("market_v62",0).edit().putString("collector_diag",live()+" · "+emptySamples+" relevés sans ID").apply();}
-    private static long sessionId(Context c){return c.getSharedPreferences("market_v62",0).getLong("session",0);}
+    static long sessionId(Context c){return c.getSharedPreferences("market_v62",0).getLong("session",0);}
     static void begin(Context c){
         session=System.currentTimeMillis();
         c.getSharedPreferences("market_v62",0).edit().putLong("session",session).remove("collector_diag").apply();
         final long s=session;worker.execute(()->{if(sessionId(c)==s){ids.clear();uniqueCount=samples=emptySamples=errors=0;saveStats(c);}});
     }
-    static void end(Context c){session=0;}
-    private static SQLiteDatabase db(Context c){
+    static void end(Context c,Runnable after){session=0;worker.execute(()->{saveStats(c);new android.os.Handler(android.os.Looper.getMainLooper()).post(after);});}
+    static void drain()throws Exception{worker.submit(()->{}).get();}
+    static SQLiteDatabase db(Context c){
         SQLiteDatabase d=c.openOrCreateDatabase("market_v62.db",Context.MODE_PRIVATE,null);
         d.execSQL("CREATE TABLE IF NOT EXISTS cards (session INTEGER NOT NULL,id TEXT NOT NULL,favorite TEXT NOT NULL,seen INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(session,id,favorite))");
         d.execSQL("CREATE INDEX IF NOT EXISTS cards_id_session ON cards(id,session)");
@@ -168,15 +169,15 @@ final class MarketCollector {
         worker.submit(()->{}).get();
         JSONArray rows=latest(c);
         if(!asCsv){
-            JSONObject root=new JSONObject();root.put("schema",1);root.put("app_version","6.3");root.put("session_started_ms",sessionId(c));
+            JSONObject root=new JSONObject();root.put("schema",1);root.put("app_version","6.4");root.put("session_started_ms",sessionId(c));
             root.put("note","Prix et dates bruts affichés; absence de champ non interprétée; brand_candidate non confirmé; partial signifie titre absent. Titres de 60 caractères potentiellement tronqués. Dates par champ lorsque disponibles. Historique par session, pas prix de vente final. new_to_local_history signifie jamais vu dans les sessions locales conservées, pas nécessairement nouvelle annonce Ricardo. Couverture non exhaustive.");
-            root.put("collector_diagnostic",diagnostic(c));root.put("articles",rows);out.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
+            root.put("collector_diagnostic",diagnostic(c));MarketReview.addLinks(rows);root.put("articles",rows);out.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
         }else{
             StringBuilder b=new StringBuilder("\uFEFFid;favorites;observed_at_ms;partial");
-            for(String f:FIELDS)b.append(';').append(f);b.append(";title_possibly_truncated;field_observed_at_ms;first_local_session_ms;new_to_local_history\r\n");
+            for(String f:FIELDS)b.append(';').append(f);b.append(";title_possibly_truncated;field_observed_at_ms;first_local_session_ms;new_to_local_history;ricardo_url_candidate\r\n");
             for(int i=0;i<rows.length();i++){
                 JSONObject row=rows.getJSONObject(i);b.append(csv(str(row,"id"))).append(';').append(csv(row.getJSONArray("favorites").toString())).append(';').append(row.optLong("observed_at_ms")).append(';').append(row.optBoolean("partial"));
-                for(String f:FIELDS)b.append(';').append(csv(str(row,f)));b.append(';').append(row.optBoolean("title_possibly_truncated")).append(';').append(csv(str(row,"field_observed_at_ms"))).append(';').append(row.optLong("first_local_session_ms")).append(';').append(row.optBoolean("new_to_local_history")).append("\r\n");
+                for(String f:FIELDS)b.append(';').append(csv(str(row,f)));b.append(';').append(row.optBoolean("title_possibly_truncated")).append(';').append(csv(str(row,"field_observed_at_ms"))).append(';').append(row.optLong("first_local_session_ms")).append(';').append(row.optBoolean("new_to_local_history")).append(';').append(csv(MarketReview.link(str(row,"id")))).append("\r\n");
             }
             out.write(b.toString().getBytes(StandardCharsets.UTF_8));
         }
