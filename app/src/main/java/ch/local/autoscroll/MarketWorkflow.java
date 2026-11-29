@@ -85,6 +85,8 @@ final class MarketWorkflow {
     }
     static void saveDetail(Context c,JSONObject a)throws Exception{
         String id=a.getString("id");if(known(c,id)==null)throw new IOException("ID absent");
+        JSONObject previous=detail(c,id);if(previous!=null)for(String key:new String[]{"manual_condition","manual_description","manual_input_at_ms"})if(!a.has(key)&&previous.has(key))a.put(key,previous.get(key));
+        if(a.has("pdp_title_raw")&&!a.has("pdp_observed_at_ms"))a.put("pdp_observed_at_ms",a.optLong("observed_at_ms",System.currentTimeMillis()));
         long seen=System.currentTimeMillis();a.put("observed_at_ms",seen);
         try(SQLiteDatabase d=db(c)){ContentValues v=new ContentValues();v.put("id",id);v.put("seen",seen);v.put("payload",a.toString());if(d.insertWithOnConflict("detail_observations",null,v,SQLiteDatabase.CONFLICT_REPLACE)<0)throw new IOException("Écriture fiche");}
     }
