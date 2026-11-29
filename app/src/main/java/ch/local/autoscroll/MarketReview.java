@@ -65,7 +65,7 @@ final class MarketReview {
         return result;
     }
     static JSONObject document(Snapshot s,String scope)throws JSONException{
-        JSONObject out=new JSONObject();out.put("schema",1);out.put("app_version","6.4");out.put("session_started_ms",s.session);out.put("scope",scope);
+        JSONObject out=new JSONObject();out.put("schema",1);out.put("app_version","6.5");out.put("session_started_ms",s.session);out.put("scope",scope);
         out.put("note","Prix affichés en CHF, non prix de vente final. Comparaison du même type de prix avec la dernière observation comparable antérieure. Nouveautés = ID jamais vus localement. URL candidate dérivée de l'ID, non vérifiée. Une absence ne prouve pas une vente. Couverture non exhaustive.");
         out.put("latest_count",s.all.length());out.put("historical_unique_count",s.totalHistory);out.put("new_count",s.fresh.length());out.put("changed_count",s.changes.length());out.put("decreased_count",s.down);out.put("increased_count",s.up);
         if("new".equals(scope))out.put("articles",s.fresh);
@@ -74,7 +74,13 @@ final class MarketReview {
         else{out.put("articles",s.all);out.put("changed_articles",s.changes);}
         return out;
     }
-    static void export(Context c,OutputStream out,String scope)throws Exception{out.write(document(read(c),scope).toString(2).getBytes(StandardCharsets.UTF_8));out.flush();}
+    static void export(Context c,OutputStream out,String scope)throws Exception{
+        Snapshot s=read(c);JSONObject doc=document(s,scope);
+        if("recommended".equals(scope)){doc.remove("changed_articles");doc.put("articles",MarketWorkflow.recommended(c));}
+        for(String key:new String[]{"articles","new_articles","changed_articles"}){JSONArray rows=doc.optJSONArray(key);if(rows!=null)MarketWorkflow.enrich(c,rows);}
+        doc.put("detail_note","Fiches : identité associée à l’ouverture manuelle et au titre correspondant, ID non confirmé indépendamment. État et description saisis manuellement; recommandations importées non vérifiées.");
+        out.write(doc.toString(2).getBytes(StandardCharsets.UTF_8));out.flush();
+    }
     static Set<String> watched(Context c){return new HashSet<>(c.getSharedPreferences("market_watch_v64",0).getStringSet("ids",Collections.emptySet()));}
     static boolean toggleWatch(Context c,String id){
         Set<String> ids=watched(c);boolean add=!ids.contains(id);if(add)ids.add(id);else ids.remove(id);
