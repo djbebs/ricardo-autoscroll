@@ -1,0 +1,94 @@
+package ch.local.autoscroll;
+import android.content.Context;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import org.json.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.math.BigDecimal;
+import java.util.*;
+
+final class MarketReview {
+    static final String[] PRICE={"auction_price_raw","buy_now_price_raw"};
+    static String link(String id){return id.matches("[0-9]{6,15}")?"https://www.ricardo.ch/fr/a/"+id+"/":"";}
+    static void addLinks(JSONArray rows)throws JSONException{
+        for(int i=0;i<rows.length();i++){JSONObject a=rows.getJSONObject(i);a.put("ricardo_url_candidate",link(a.optString("id")));}
+    }
+    private static BigDecimal amount(String raw){
+        try{String s=raw.trim().replace("CHF","").replace("'","").replace("’","").replace(" ","").replace("\u00a0","");
+            if(!s.matches("[0-9]+(?:[.,][0-9]{1,2})?"))return null;
+            return new BigDecimal(s.replace(',','.'));
+        }catch(Exception e){return null;}
+    }
+    private static long stamp(JSONObject a,String field,long fallback){
+        JSONObject times=a.optJSONObject("field_observed_at_ms");return times==null?fallback:times.optLong(field,fallback);
+    }
+    static final class Snapshot{
+        long session;int totalHistory;
+        JSONArray all=new JSONArray(),fresh=new JSONArray(),changes=new JSONArray();
+        int down,up;
+    }
+    // Compare each price type against the last earlier session that actually exposed that field.
+    // Absence or reappearance never implies sale, a price change, or a new listing.
+    static Snapshot read(Context c)throws Exception{
+        MarketCollector.drain();Snapshot result=new Snapshot();result.session=MarketCollector.sessionId(c);
+        result.all=MarketCollector.latest(c);addLinks(result.all);
+        try(SQLiteDatabase d=MarketCollector.db(c)){
+            try(Cursor n=d.rawQuery("SELECT COUNT(DISTINCT id) FROM cards",null)){if(n.moveToFirst())result.totalHistory=n.getInt(0);}
+            for(int i=0;i<result.all.length();i++){
+                JSONObject row=result.all.getJSONObject(i);
+                if(row.optBoolean("new_to_local_history"))result.fresh.put(row);
+                JSONArray diffs=new JSONArray();boolean lowered=false,raised=false;
+                for(String field:PRICE){
+                    BigDecimal now=amount(row.optString(field));if(now==null)continue;
+                    BigDecimal before=null;long priorSession=-1,priorSeen=-1;String beforeRaw="";
+                    try(Cursor prev=d.rawQuery("SELECT session,seen,payload FROM cards WHERE id=? AND session<? ORDER BY session DESC,seen DESC",new String[]{row.getString("id"),String.valueOf(result.session)})){
+                        while(prev.moveToNext()){
+                            long ps=prev.getLong(0);if(priorSession>=0&&ps!=priorSession)break;
+                            JSONObject old=new JSONObject(prev.getString(2));String raw=old.optString(field);
+                            BigDecimal v=amount(raw);if(v==null)continue;
+                            long seen=stamp(old,field,prev.getLong(1));
+                            if(seen>priorSeen){priorSession=ps;priorSeen=seen;before=v;beforeRaw=raw;}
+                        }
+                    }
+                    if(before==null||now.compareTo(before)==0)continue;
+                    int sign=now.compareTo(before);lowered|=sign<0;raised|=sign>0;
+                    JSONObject diff=new JSONObject();diff.put("field",field);diff.put("previous_raw",beforeRaw);diff.put("current_raw",row.optString(field));
+                    diff.put("delta_chf",now.subtract(before).toPlainString());diff.put("previous_session_ms",priorSession);
+                    diff.put("previous_observed_at_ms",priorSeen);diff.put("current_observed_at_ms",stamp(row,field,row.optLong("observed_at_ms")));
+                    diff.put("direction",sign<0?"down":"up");diffs.put(diff);
+                }
+                if(diffs.length()>0){JSONObject changed=new JSONObject(row.toString());changed.put("price_changes",diffs);result.changes.put(changed);}
+                if(lowered)result.down++;if(raised)result.up++;
+            }
+        }
+        return result;
+    }
+    static JSONObject document(Snapshot s,String scope)throws JSONException{
+        JSONObject out=new JSONObject();out.put("schema",1);out.put("app_version","6.4");out.put("session_started_ms",s.session);out.put("scope",scope);
+        out.put("note","Prix affichés en CHF, non prix de vente final. Comparaison du même type de prix avec la dernière observation comparable antérieure. Nouveautés = ID jamais vus localement. URL candidate dérivée de l'ID, non vérifiée. Une absence ne prouve pas une vente. Couverture non exhaustive.");
+        out.put("latest_count",s.all.length());out.put("historical_unique_count",s.totalHistory);out.put("new_count",s.fresh.length());out.put("changed_count",s.changes.length());out.put("decreased_count",s.down);out.put("increased_count",s.up);
+        if("new".equals(scope))out.put("articles",s.fresh);
+        else if("changes".equals(scope))out.put("articles",s.changes);
+        else if("delta".equals(scope)){out.put("new_articles",s.fresh);out.put("changed_articles",s.changes);}
+        else{out.put("articles",s.all);out.put("changed_articles",s.changes);}
+        return out;
+    }
+    static void export(Context c,OutputStream out,String scope)throws Exception{out.write(document(read(c),scope).toString(2).getBytes(StandardCharsets.UTF_8));out.flush();}
+    static Set<String> watched(Context c){return new HashSet<>(c.getSharedPreferences("market_watch_v64",0).getStringSet("ids",Collections.emptySet()));}
+    static boolean toggleWatch(Context c,String id){
+        Set<String> ids=watched(c);boolean add=!ids.contains(id);if(add)ids.add(id);else ids.remove(id);
+        c.getSharedPreferences("market_watch_v64",0).edit().putStringSet("ids",ids).apply();return add;
+    }
+    static JSONArray watchRows(Context c)throws Exception{
+        JSONArray a=new JSONArray();Set<String> ids=watched(c);try(SQLiteDatabase d=MarketCollector.db(c)){
+            for(String id:ids){
+                try(Cursor r=d.rawQuery("SELECT payload,seen,session FROM cards WHERE id=? ORDER BY session DESC,seen DESC LIMIT 1",new String[]{id})){
+                    JSONObject row=r.moveToFirst()?new JSONObject(r.getString(0)):new JSONObject().put("id",id);
+                    if(r.getCount()>0){row.put("observed_at_ms",r.getLong(1));row.put("last_session_ms",r.getLong(2));}
+                    row.put("ricardo_url_candidate",link(id));a.put(row);
+                }
+            }
+        }return a;
+    }
+}
