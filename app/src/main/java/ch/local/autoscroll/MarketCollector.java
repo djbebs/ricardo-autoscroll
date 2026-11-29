@@ -32,6 +32,7 @@ final class MarketCollector {
     private static SQLiteDatabase db(Context c){
         SQLiteDatabase d=c.openOrCreateDatabase("market_v62.db",Context.MODE_PRIVATE,null);
         d.execSQL("CREATE TABLE IF NOT EXISTS cards (session INTEGER NOT NULL,id TEXT NOT NULL,favorite TEXT NOT NULL,seen INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(session,id,favorite))");
+        d.execSQL("CREATE INDEX IF NOT EXISTS cards_id_session ON cards(id,session)");
         return d;
     }
     private static String str(JSONObject o,String k){return o.optString(k,"");}
@@ -128,10 +129,10 @@ final class MarketCollector {
     }
     static JSONArray latest(Context c)throws Exception{
         long s=sessionId(c);LinkedHashMap<String,JSONObject> unique=new LinkedHashMap<>();
-        try(SQLiteDatabase d=db(c);Cursor rows=d.rawQuery("SELECT id,favorite,seen,payload FROM cards WHERE session=? ORDER BY seen DESC",new String[]{String.valueOf(s)})){
+        try(SQLiteDatabase d=db(c);Cursor rows=d.rawQuery("SELECT id,favorite,seen,payload,(SELECT MIN(prior.session) FROM cards prior WHERE prior.id=cards.id) FROM cards WHERE session=? ORDER BY seen DESC",new String[]{String.valueOf(s)})){
             while(rows.moveToNext()){
                 String id=rows.getString(0),fav=rows.getString(1);JSONObject item=new JSONObject(rows.getString(3));
-                item.put("observed_at_ms",rows.getLong(2));JSONObject old=unique.get(id);
+                item.put("observed_at_ms",rows.getLong(2));long first=rows.getLong(4);item.put("first_local_session_ms",first);item.put("new_to_local_history",first==s);JSONObject old=unique.get(id);
                 if(old==null){item.put("favorites",new JSONArray().put(fav));unique.put(id,item);}
                 else{
                     JSONArray favorites=old.getJSONArray("favorites");boolean has=false;
@@ -168,14 +169,14 @@ final class MarketCollector {
         JSONArray rows=latest(c);
         if(!asCsv){
             JSONObject root=new JSONObject();root.put("schema",1);root.put("app_version","6.3");root.put("session_started_ms",sessionId(c));
-            root.put("note","Prix et dates bruts affichés; absence de champ non interprétée; brand_candidate non confirmé; partial signifie titre absent. Titres de 60 caractères potentiellement tronqués. Dates par champ lorsque disponibles. Historique par session, pas prix de vente final. Couverture non exhaustive.");
+            root.put("note","Prix et dates bruts affichés; absence de champ non interprétée; brand_candidate non confirmé; partial signifie titre absent. Titres de 60 caractères potentiellement tronqués. Dates par champ lorsque disponibles. Historique par session, pas prix de vente final. new_to_local_history signifie jamais vu dans les sessions locales conservées, pas nécessairement nouvelle annonce Ricardo. Couverture non exhaustive.");
             root.put("collector_diagnostic",diagnostic(c));root.put("articles",rows);out.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
         }else{
             StringBuilder b=new StringBuilder("\uFEFFid;favorites;observed_at_ms;partial");
-            for(String f:FIELDS)b.append(';').append(f);b.append(";title_possibly_truncated;field_observed_at_ms\r\n");
+            for(String f:FIELDS)b.append(';').append(f);b.append(";title_possibly_truncated;field_observed_at_ms;first_local_session_ms;new_to_local_history\r\n");
             for(int i=0;i<rows.length();i++){
                 JSONObject row=rows.getJSONObject(i);b.append(csv(str(row,"id"))).append(';').append(csv(row.getJSONArray("favorites").toString())).append(';').append(row.optLong("observed_at_ms")).append(';').append(row.optBoolean("partial"));
-                for(String f:FIELDS)b.append(';').append(csv(str(row,f)));b.append(';').append(row.optBoolean("title_possibly_truncated")).append(';').append(csv(str(row,"field_observed_at_ms"))).append("\r\n");
+                for(String f:FIELDS)b.append(';').append(csv(str(row,f)));b.append(';').append(row.optBoolean("title_possibly_truncated")).append(';').append(csv(str(row,"field_observed_at_ms"))).append(';').append(row.optLong("first_local_session_ms")).append(';').append(row.optBoolean("new_to_local_history")).append("\r\n");
             }
             out.write(b.toString().getBytes(StandardCharsets.UTF_8));
         }
