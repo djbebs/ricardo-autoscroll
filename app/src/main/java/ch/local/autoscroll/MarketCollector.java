@@ -134,6 +134,7 @@ final class MarketCollector {
         return "\""+s.replace("\"","\"\"")+"\"";
     }
     static void export(Context c,OutputStream out,boolean asCsv)throws Exception{
+        worker.submit(()->{}).get();
         JSONArray rows=latest(c);
         if(!asCsv){
             JSONObject root=new JSONObject();root.put("schema",1);root.put("app_version","6.2");root.put("session_started_ms",sessionId(c));
