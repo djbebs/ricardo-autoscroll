@@ -15,10 +15,18 @@ final class MarketCollector {
     private static final String PREFIX="com.qxl.Client:id/component.product-card.";
     private static final String[] FIELDS={"title","brand_candidate","auction_price_raw","bid_count_raw","buy_now_price_raw","delivery","end_status","unclassified_prices"};
     private static volatile long session=0;
+    private static volatile int uniqueCount=0, samples=0, emptySamples=0, errors=0;
+    private static final Set<String> ids=new HashSet<>();
+    static int count(){return uniqueCount;}
+    static String live(){return uniqueCount+" ID · "+samples+" relevés · "+errors+" erreurs";}
+    static String diagnostic(Context c){return c.getSharedPreferences("market_v62",0).getString("collector_diag",live());}
+    static void failure(Context c,String reason){final long s=session;if(s==0)return;worker.execute(()->{if(sessionId(c)==s){errors++;saveStats(c);android.util.Log.w("MarketCollector",reason);}});}
+    private static void saveStats(Context c){c.getSharedPreferences("market_v62",0).edit().putString("collector_diag",live()+" · "+emptySamples+" relevés sans ID").apply();}
     private static long sessionId(Context c){return c.getSharedPreferences("market_v62",0).getLong("session",0);}
     static void begin(Context c){
         session=System.currentTimeMillis();
-        c.getSharedPreferences("market_v62",0).edit().putLong("session",session).apply();
+        c.getSharedPreferences("market_v62",0).edit().putLong("session",session).remove("collector_diag").apply();
+        final long s=session;worker.execute(()->{if(sessionId(c)==s){ids.clear();uniqueCount=samples=emptySamples=errors=0;saveStats(c);}});
     }
     static void end(Context c){session=0;}
     private static SQLiteDatabase db(Context c){
@@ -45,7 +53,7 @@ final class MarketCollector {
             for(Map.Entry<String,JSONObject> e:byPath.entrySet()){
                 String p=e.getKey();JSONObject n=e.getValue();if(!below(p,root))continue;
                 switch(type(n)){
-                case "title":put(card,"title",value(n));titlePath=p;break;
+                case "title":put(card,"title",value(n));titlePath=p;if(value(n).length()>=60)card.put("title_possibly_truncated",true);break;
                 case "delivery":put(card,"delivery",value(n));break;
                 case "end-status":put(card,"end_status",value(n));break;
                 case "price":
@@ -83,6 +91,7 @@ final class MarketCollector {
         worker.execute(()->{
             try{
                 JSONArray cards=parse(nodes);
+                if(sessionId(c)==s){samples++;if(cards.length()==0){emptySamples++;saveStats(c);}}
                 if(cards.length()==0)return;
                 try(SQLiteDatabase d=db(c)){
                     d.beginTransaction();
@@ -91,19 +100,30 @@ final class MarketCollector {
                             JSONObject card=cards.getJSONObject(i);
                             String id=card.getString("id");
                             String[] args={String.valueOf(s),id,favorite};
-                            // Preserve a previously complete observation when a card scrolls out of view.
-                            if(card.optBoolean("partial")){
-                                try(Cursor old=d.rawQuery("SELECT payload FROM cards WHERE session=? AND id=? AND favorite=?",args)){
-                                    if(old.moveToFirst()&&!new JSONObject(old.getString(0)).optBoolean("partial"))continue;
+                            // Keep fields only from the same session, ID and favorite. Record the timestamp of each field.
+                            JSONObject stamps=new JSONObject();
+                            for(String f:FIELDS)if(card.has(f))stamps.put(f,seen);
+                            try(Cursor old=d.rawQuery("SELECT payload,seen FROM cards WHERE session=? AND id=? AND favorite=?",args)){
+                                if(old.moveToFirst()){
+                                    JSONObject previous=new JSONObject(old.getString(0));
+                                    JSONObject previousStamps=previous.optJSONObject("field_observed_at_ms");
+                                    for(String f:FIELDS)if(!card.has(f)&&previous.has(f)){
+                                        // Auction price and bid count are one observation; never mix mismatched pairs.
+                                        if((f.equals("auction_price_raw")||f.equals("bid_count_raw"))&&(card.has("auction_price_raw")||card.has("bid_count_raw")))continue;
+                                        card.put(f,previous.get(f));stamps.put(f,previousStamps==null?old.getLong(1):previousStamps.optLong(f,old.getLong(1)));
+                                    }
+                                    if(!stamps.has("title")||stamps.optLong("title")!=seen)if(previous.optBoolean("title_possibly_truncated"))card.put("title_possibly_truncated",true);
                                 }
                             }
+                            card.put("partial",!card.has("title"));card.put("field_observed_at_ms",stamps);
                             ContentValues v=new ContentValues();v.put("session",s);v.put("id",id);v.put("favorite",favorite);v.put("seen",seen);v.put("payload",card.toString());
-                            d.insertWithOnConflict("cards",null,v,SQLiteDatabase.CONFLICT_REPLACE);
+                            if(d.insertWithOnConflict("cards",null,v,SQLiteDatabase.CONFLICT_REPLACE)<0)throw new IOException("SQLite insert failed");
                         }
                         d.setTransactionSuccessful();
                     }finally{d.endTransaction();}
                 }
-            }catch(Exception e){android.util.Log.e("MarketCollector","Collecte impossible",e);}
+                if(sessionId(c)==s){for(int i=0;i<cards.length();i++)ids.add(cards.getJSONObject(i).getString("id"));uniqueCount=ids.size();saveStats(c);}
+            }catch(Exception e){if(sessionId(c)==s){errors++;saveStats(c);}android.util.Log.e("MarketCollector","Collecte impossible",e);}
         });
     }
     static JSONArray latest(Context c)throws Exception{
@@ -133,19 +153,29 @@ final class MarketCollector {
         if(s.matches("(?s)^[=+@\\-\\t\\r].*"))s="'"+s;
         return "\""+s.replace("\"","\"\"")+"\"";
     }
+    static void exportHistory(Context c,OutputStream out)throws Exception{
+        worker.submit(()->{}).get();
+        try(SQLiteDatabase d=db(c);Cursor rows=d.rawQuery("SELECT session,id,favorite,seen,payload FROM cards ORDER BY session,id,favorite",null);
+            BufferedWriter w=new BufferedWriter(new OutputStreamWriter(out,StandardCharsets.UTF_8))){
+            while(rows.moveToNext()){
+                JSONObject item=new JSONObject(rows.getString(4));item.put("session_started_ms",rows.getLong(0));item.put("id",rows.getString(1));item.put("favorite",rows.getString(2));item.put("observed_at_ms",rows.getLong(3));
+                w.write(item.toString());w.newLine();
+            }w.flush();
+        }
+    }
     static void export(Context c,OutputStream out,boolean asCsv)throws Exception{
         worker.submit(()->{}).get();
         JSONArray rows=latest(c);
         if(!asCsv){
-            JSONObject root=new JSONObject();root.put("schema",1);root.put("app_version","6.2");root.put("session_started_ms",sessionId(c));
-            root.put("note","Prix et dates bruts affichés; absence de champ non interprétée; brand_candidate non confirmé; partial signifie titre absent. Couverture non exhaustive.");
-            root.put("articles",rows);out.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
+            JSONObject root=new JSONObject();root.put("schema",1);root.put("app_version","6.3");root.put("session_started_ms",sessionId(c));
+            root.put("note","Prix et dates bruts affichés; absence de champ non interprétée; brand_candidate non confirmé; partial signifie titre absent. Titres de 60 caractères potentiellement tronqués. Dates par champ lorsque disponibles. Historique par session, pas prix de vente final. Couverture non exhaustive.");
+            root.put("collector_diagnostic",diagnostic(c));root.put("articles",rows);out.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
         }else{
             StringBuilder b=new StringBuilder("\uFEFFid;favorites;observed_at_ms;partial");
-            for(String f:FIELDS)b.append(';').append(f);b.append("\r\n");
+            for(String f:FIELDS)b.append(';').append(f);b.append(";title_possibly_truncated;field_observed_at_ms\r\n");
             for(int i=0;i<rows.length();i++){
                 JSONObject row=rows.getJSONObject(i);b.append(csv(str(row,"id"))).append(';').append(csv(row.getJSONArray("favorites").toString())).append(';').append(row.optLong("observed_at_ms")).append(';').append(row.optBoolean("partial"));
-                for(String f:FIELDS)b.append(';').append(csv(str(row,f)));b.append("\r\n");
+                for(String f:FIELDS)b.append(';').append(csv(str(row,f)));b.append(';').append(row.optBoolean("title_possibly_truncated")).append(';').append(csv(str(row,"field_observed_at_ms"))).append("\r\n");
             }
             out.write(b.toString().getBytes(StandardCharsets.UTF_8));
         }
