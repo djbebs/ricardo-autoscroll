@@ -6,15 +6,20 @@ import org.json.*;
 import java.util.*;
 public final class SessionReport {
  private static SharedPreferences prefs(Context c){return c.getSharedPreferences("session_v5",0);}
- static void begin(Context c){prefs(c).edit().putLong("started",System.currentTimeMillis()).putLong("startedElapsed",android.os.SystemClock.elapsedRealtime()).remove("finished").remove("elapsedMs").putInt("expected",0).putString("state","running").putString("clips","[]").apply();}
+ static void begin(Context c){prefs(c).edit().putLong("started",System.currentTimeMillis()).putLong("startedElapsed",android.os.SystemClock.elapsedRealtime()).remove("finished").remove("elapsedMs").putInt("expected",0).putString("state","running").putString("clips","[]").putString("processed","[]").putBoolean("batchVideo",true).apply();}
+ static void mode(Context c,boolean video){prefs(c).edit().putBoolean("batchVideo",video).apply();}
+ static boolean video(Context c){return prefs(c).getBoolean("batchVideo",true);}
+ static JSONArray processedNames(Context c){try{return new JSONArray(prefs(c).getString("processed","[]"));}catch(Exception e){return new JSONArray();}}
+ static int processed(Context c){return video(c)?count(c):processedNames(c).length();}
+ static void markProcessed(Context c,String name){JSONArray a=processedNames(c);a.put(name);prefs(c).edit().putString("processed",a.toString()).apply();}
  static void expected(Context c,int n){prefs(c).edit().putInt("expected",n).apply();}
- static void complete(Context c){int n=prefs(c).getInt("expected",0);terminal(c,n>0&&count(c)==n?"complete":"partial");}
+ static void complete(Context c){int n=prefs(c).getInt("expected",0);terminal(c,n>0&&processed(c)==n?"complete":"partial");}
  static void end(Context c){if("running".equals(prefs(c).getString("state","")))terminal(c,"partial");}
  static void terminal(Context c,String state){SharedPreferences p=prefs(c);long start=p.getLong("startedElapsed",-1);long now=android.os.SystemClock.elapsedRealtime();SharedPreferences.Editor e=p.edit().putLong("finished",System.currentTimeMillis()).putString("state",state);if(start>=0&&now>=start)e.putLong("elapsedMs",now-start);e.apply();}
  static JSONArray clips(Context c){try{return new JSONArray(prefs(c).getString("clips","[]"));}catch(JSONException e){return new JSONArray();}}
  static void add(Context c,String name,Uri uri,String filename,long seconds){if(!"running".equals(prefs(c).getString("state","")))return;try{JSONArray a=clips(c);JSONObject o=new JSONObject();o.put("name",name);o.put("uri",uri.toString());o.put("file",filename);o.put("seconds",seconds);a.put(o);prefs(c).edit().putString("clips",a.toString()).apply();}catch(JSONException ignored){}}
  static int count(Context c){return clips(c).length();}
- static String summary(Context c){SharedPreferences p=prefs(c);JSONArray a=clips(c);long started=p.getLong("started",0);if(started==0)return "Aucune session enregistrée depuis V5.0";int expected=p.getInt("expected",0);String state=p.getString("state","");String status="complete".equals(state)?"Terminée":"running".equals(state)?"En cours":"Interrompue";StringBuilder s=new StringBuilder(new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm",Locale.FRANCE).format(new Date(started))).append(" • ").append(status).append("\n").append(a.length()).append(" / ").append(expected>0?String.valueOf(expected):"?").append(" vidéos sauvegardées");for(int i=0;i<a.length();i++){JSONObject o=a.optJSONObject(i);if(o!=null)s.append("\n").append(i+1).append(". ").append(o.optString("name")).append(" • ").append(o.optLong("seconds")).append(" s");}return s.toString();}
+ static String summary(Context c){SharedPreferences p=prefs(c);JSONArray a=clips(c);long started=p.getLong("started",0);if(started==0)return "Aucune session enregistrée depuis V5.0";int expected=p.getInt("expected",0);String state=p.getString("state","");String status="complete".equals(state)?"Terminée":"running".equals(state)?"En cours":"Interrompue";if(!video(c)){return new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm",Locale.FRANCE).format(new Date(started))+" • "+status+"\n"+processed(c)+" / "+expected+" favoris terminés · sans vidéo\n"+processedNames(c).toString()+"\n"+MarketCollector.diagnostic(c);}StringBuilder s=new StringBuilder(new java.text.SimpleDateFormat("dd.MM.yyyy HH:mm",Locale.FRANCE).format(new Date(started))).append(" • ").append(status).append("\n").append(a.length()).append(" / ").append(expected>0?String.valueOf(expected):"?").append(" vidéos sauvegardées");for(int i=0;i<a.length();i++){JSONObject o=a.optJSONObject(i);if(o!=null)s.append("\n").append(i+1).append(". ").append(o.optString("name")).append(" • ").append(o.optLong("seconds")).append(" s");}return s.toString();}
 
  static String time(long ms){return new java.text.SimpleDateFormat("dd.MM.yyyy · HH:mm:ss",Locale.FRANCE).format(new Date(ms));}
  static String duration(long seconds){long n=Math.max(0,seconds);return n>=3600?String.format(Locale.FRANCE,"%d h %02d min %02d s",n/3600,(n/60)%60,n%60):String.format(Locale.FRANCE,"%d min %02d s",n/60,n%60);}
@@ -49,6 +54,7 @@ public final class SessionReport {
   long elapsed=snapshot.get("elapsedMs") instanceof Long?(Long)snapshot.get("elapsedMs"):-1;
   int expected=snapshot.get("expected") instanceof Integer?(Integer)snapshot.get("expected"):0;
   String state=String.valueOf(snapshot.get("state"));
+  if(Boolean.FALSE.equals(snapshot.get("batchVideo"))){boolean ok="complete".equals(state)&&expected>0&&processed(c)==expected;return new Details(ok?"Session données terminée":"Session données en cours ou incomplète",summary(c)+"\n"+MarketCollector.summary(c)+"\nDurée totale : "+(elapsed>=0?duration((elapsed+500)/1000):"Non enregistrée"),ok?1:0);}
   JSONArray a;try{a=new JSONArray(String.valueOf(snapshot.get("clips")));}catch(Exception e){a=new JSONArray();}
   int valid=0;long bytes=0,ms=0;boolean sizesKnown=true;StringBuilder rows=new StringBuilder();
   for(int j=0;j<a.length();j++){JSONObject o=a.optJSONObject(j);if(o==null)continue;Check v=verify(c,Uri.parse(o.optString("uri")));if(v.ok){valid++;ms+=v.ms;if(v.bytes>=0)bytes+=v.bytes;else sizesKnown=false;}
