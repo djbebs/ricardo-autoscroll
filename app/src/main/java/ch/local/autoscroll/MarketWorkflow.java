@@ -54,9 +54,52 @@ final class MarketWorkflow {
     static JSONObject recommendation(Context c,String id)throws Exception{
         try(SQLiteDatabase d=db(c);Cursor r=d.rawQuery("SELECT payload FROM recommendations WHERE id=?",new String[]{id})){return r.moveToFirst()?new JSONObject(r.getString(0)):null;}
     }
+    static int decisionRank(JSONObject row){
+        JSONObject rec=row.optJSONObject("recommendation");String d=rec==null?"":rec.optString("decision");
+        return "ACHETER".equals(d)?0:"SURVEILLER".equals(d)?1:2;
+    }
+    static double price(String raw){
+        try{String s=raw.trim().replace("CHF","").replace("'","").replace("’","").replace(" ","").replace("\u00a0","");
+            if(!s.matches("[0-9]+(?:[.,][0-9]{1,2})?"))return Double.NaN;
+            return Double.parseDouble(s.replace(',','.'));
+        }catch(Exception e){return Double.NaN;}
+    }
+    static void annotate(Context c,JSONObject row,JSONObject rec)throws Exception{
+        String id=row.optString("id");long imported=rec.optLong("imported_at_ms");
+        // Only adjust margin if the original price is explicit and the same sale mode is identifiable.
+        java.util.regex.Matcher m=java.util.regex.Pattern.compile("Prix relevé ([0-9]+(?:[.,][0-9]+)?) CHF").matcher(rec.optString("reason"));
+        double max=rec.optDouble("max_buy_chf",Double.NaN),base=m.find()?price(m.group(1)):Double.NaN;
+        String mode="";long seen=0;double latest=Double.NaN;
+        if(Double.isFinite(base)&&imported>0)try(SQLiteDatabase d=db(c);Cursor r=d.rawQuery("SELECT payload,seen FROM cards WHERE id=? AND seen<=? ORDER BY seen DESC LIMIT 1",new String[]{id,String.valueOf(imported)})){
+            if(r.moveToFirst()){JSONObject old=new JSONObject(r.getString(0));boolean auction=Double.compare(price(old.optString("auction_price_raw")),base)==0,buy=Double.compare(price(old.optString("buy_now_price_raw")),base)==0;
+                if(auction!=buy)mode=auction?"auction_price_raw":"buy_now_price_raw";
+            }
+        }
+        if(!mode.isEmpty()){
+            latest=price(row.optString(mode));JSONObject stamps=row.optJSONObject("field_observed_at_ms");seen=stamps==null?row.optLong("observed_at_ms"):stamps.optLong(mode,row.optLong("observed_at_ms"));
+            if(Double.isFinite(latest)){
+                row.put("comparison_price_chf",latest);row.put("comparison_price_mode",mode);row.put("comparison_price_seen_ms",seen);
+                double original=rec.optDouble("net_margin_chf",Double.NaN);
+                if(Double.isFinite(original))row.put("adjusted_margin_chf",Math.round((original+base-latest)*100.0)/100.0);
+                if(Double.isFinite(max))row.put("above_max_buy",latest>max);
+            }
+        }
+        if(mode.isEmpty()||!Double.isFinite(latest)){
+            double auction=price(row.optString("auction_price_raw")),buy=price(row.optString("buy_now_price_raw"));
+            if(Double.isFinite(max)&&(Double.isFinite(auction)||Double.isFinite(buy)))row.put("above_max_buy",(!Double.isFinite(auction)||auction>max)&&(!Double.isFinite(buy)||buy>max));
+        }
+        row.put("recommendation",rec);
+    }
+    static double marginRank(JSONObject row){
+        JSONObject rec=row.optJSONObject("recommendation");
+        return row.optDouble("adjusted_margin_chf",rec==null?Double.NEGATIVE_INFINITY:rec.optDouble("net_margin_chf",Double.NEGATIVE_INFINITY));
+    }
     static JSONArray recommended(Context c)throws Exception{
-        JSONArray out=new JSONArray();List<String> ids=new ArrayList<>();try(SQLiteDatabase d=db(c);Cursor r=d.rawQuery("SELECT id FROM recommendations ORDER BY id",null)){while(r.moveToNext())ids.add(r.getString(0));}
-        for(String id:ids){JSONObject row=known(c,id);if(row==null)row=new JSONObject().put("id",id);JSONObject rec=recommendation(c,id);if(rec!=null)row.put("recommendation",rec);out.put(row);}return out;
+        List<JSONObject> rows=new ArrayList<>();List<String> ids=new ArrayList<>();
+        try(SQLiteDatabase d=db(c);Cursor r=d.rawQuery("SELECT id FROM recommendations ORDER BY id",null)){while(r.moveToNext())ids.add(r.getString(0));}
+        for(String id:ids){JSONObject row=known(c,id);if(row==null)row=new JSONObject().put("id",id);JSONObject rec=recommendation(c,id);if(rec!=null)annotate(c,row,rec);rows.add(row);}
+        rows.sort((x,y)->{int rank=Integer.compare(decisionRank(x),decisionRank(y));if(rank!=0)return rank;int m=Double.compare(marginRank(y),marginRank(x));return m!=0?m:x.optString("id").compareTo(y.optString("id"));});
+        JSONArray out=new JSONArray();for(JSONObject row:rows)out.put(row);return out;
     }
     static JSONObject detail(Context c,String id)throws Exception{
         try(SQLiteDatabase d=db(c);Cursor r=d.rawQuery("SELECT payload FROM detail_observations WHERE id=? ORDER BY seen DESC LIMIT 1",new String[]{id})){return r.moveToFirst()?new JSONObject(r.getString(0)):null;}
