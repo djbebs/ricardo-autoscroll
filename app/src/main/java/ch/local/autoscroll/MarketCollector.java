@@ -23,6 +23,7 @@ final class MarketCollector {
     static void failure(Context c,String reason){final long s=session;if(s==0)return;worker.execute(()->{if(sessionId(c)==s){errors++;saveStats(c);android.util.Log.w("MarketCollector",reason);}});}
     private static void saveStats(Context c){c.getSharedPreferences("market_v62",0).edit().putString("collector_diag",live()+" · "+emptySamples+" relevés sans ID").apply();}
     static long sessionId(Context c){return c.getSharedPreferences("market_v62",0).getLong("session",0);}
+    static String historyStats(Context c){try(SQLiteDatabase d=db(c);Cursor r=d.rawQuery("SELECT COUNT(*),COUNT(DISTINCT id),COUNT(DISTINCT session),MIN(session),MAX(session) FROM cards",null)){if(r.moveToFirst())return r.getLong(0)+" observations · "+r.getLong(1)+" ID uniques · "+r.getLong(2)+" sessions · première "+(r.isNull(3)?"—":new java.util.Date(r.getLong(3)))+" · dernière "+(r.isNull(4)?"—":new java.util.Date(r.getLong(4)));}catch(Exception e){return "Historique inaccessible : "+e.getClass().getSimpleName();}return "Historique vide";}
     static void begin(Context c){
         session=System.currentTimeMillis();
         c.getSharedPreferences("market_v62",0).edit().putLong("session",session).remove("collector_diag").apply();
@@ -169,7 +170,7 @@ final class MarketCollector {
         worker.submit(()->{}).get();
         JSONArray rows=latest(c);
         if(!asCsv){
-            JSONObject root=new JSONObject();root.put("schema",1);root.put("app_version","6.5");root.put("session_started_ms",sessionId(c));
+            JSONObject root=new JSONObject();root.put("schema",1);root.put("app_version","6.6");root.put("session_started_ms",sessionId(c));
             root.put("note","Prix et dates bruts affichés; absence de champ non interprétée; brand_candidate non confirmé; partial signifie titre absent. Titres de 60 caractères potentiellement tronqués. Dates par champ lorsque disponibles. Historique par session, pas prix de vente final. new_to_local_history signifie jamais vu dans les sessions locales conservées, pas nécessairement nouvelle annonce Ricardo. Couverture non exhaustive.");
             root.put("collector_diagnostic",diagnostic(c));MarketReview.addLinks(rows);root.put("articles",rows);out.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
         }else{
