@@ -17,8 +17,8 @@ final class MarketWorkflow {
     }
     static JSONObject known(Context c,String id)throws Exception{
         if(!id.matches("[0-9]{6,15}"))return null;
-        try(SQLiteDatabase d=db(c);Cursor r=d.rawQuery("SELECT payload,seen FROM cards WHERE id=? ORDER BY seen DESC",new String[]{id})){
-            JSONObject fallback=null;while(r.moveToNext()){JSONObject a=new JSONObject(r.getString(0));a.put("observed_at_ms",r.getLong(1));if(fallback==null)fallback=a;if(a.has("title"))return a;}return fallback;
+        try(SQLiteDatabase d=db(c);Cursor r=d.rawQuery("SELECT payload,seen,favorite FROM cards WHERE id=? ORDER BY seen DESC",new String[]{id})){
+            JSONObject fallback=null;while(r.moveToNext()){JSONObject a=new JSONObject(r.getString(0));a.put("observed_at_ms",r.getLong(1));a.put("favorite",r.getString(2));if(fallback==null)fallback=a;if(a.has("title"))return a;}return fallback;
         }
     }
     static JSONArray validate(Context c,String raw)throws Exception{
