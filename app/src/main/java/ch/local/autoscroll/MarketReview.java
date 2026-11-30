@@ -65,7 +65,7 @@ final class MarketReview {
         return result;
     }
     static JSONObject document(Snapshot s,String scope)throws JSONException{
-        JSONObject out=new JSONObject();out.put("schema",1);out.put("app_version","6.6");out.put("session_started_ms",s.session);out.put("scope",scope);
+        JSONObject out=new JSONObject();out.put("schema",1);out.put("app_version","6.7");out.put("session_started_ms",s.session);out.put("scope",scope);
         out.put("note","Prix affichés en CHF, non prix de vente final. Comparaison du même type de prix avec la dernière observation comparable antérieure. Nouveautés = ID jamais vus localement. URL candidate dérivée de l'ID, non vérifiée. Une absence ne prouve pas une vente. Couverture non exhaustive.");
         out.put("latest_count",s.all.length());out.put("historical_unique_count",s.totalHistory);out.put("new_count",s.fresh.length());out.put("changed_count",s.changes.length());out.put("decreased_count",s.down);out.put("increased_count",s.up);
         if("new".equals(scope))out.put("articles",s.fresh);
@@ -76,9 +76,12 @@ final class MarketReview {
     }
     static void export(Context c,OutputStream out,String scope)throws Exception{
         Snapshot s=read(c);JSONObject doc=document(s,scope);
-        if("recommended".equals(scope)){doc.remove("changed_articles");doc.put("articles",MarketWorkflow.recommended(c));}
+        if("recommended".equals(scope)){JSONArray all=MarketWorkflow.recommended(c),retained=new JSONArray();for(int i=0;i<all.length();i++){JSONObject a=all.getJSONObject(i);if(MarketWorkflow.decisionRank(a)<2)retained.put(a);}doc.remove("changed_articles");doc.put("articles",retained);}
+        else if("watch".equals(scope)){doc.remove("changed_articles");doc.put("articles",watchRows(c));}
+        else if("scanned".equals(scope)){doc.remove("changed_articles");doc.put("articles",MarketWorkflow.scanned(c));}
+        else if(scope.startsWith("scan:")){JSONObject a=MarketWorkflow.known(c,scope.substring(5));if(a==null)throw new IOException("Annonce inconnue");doc.remove("changed_articles");doc.put("articles",new JSONArray().put(a));}
         for(String key:new String[]{"articles","new_articles","changed_articles"}){JSONArray rows=doc.optJSONArray(key);if(rows!=null)MarketWorkflow.enrich(c,rows);}
-        doc.put("detail_note","Fiches : identité associée à l’ouverture manuelle et au titre correspondant, ID non confirmé indépendamment. État et description saisis manuellement; recommandations importées non vérifiées.");
+        doc.put("detail_note","Fiches : identité candidate confirmée par utilisateur, champs visibles uniquement. État et description automatiques si exposés, notes manuelles distinctes. Comparables et recommandations importés non vérifiés.");
         out.write(doc.toString(2).getBytes(StandardCharsets.UTF_8));out.flush();
     }
     static Set<String> watched(Context c){return new HashSet<>(c.getSharedPreferences("market_watch_v64",0).getStringSet("ids",Collections.emptySet()));}
@@ -90,7 +93,7 @@ final class MarketReview {
         JSONArray a=new JSONArray();Set<String> ids=watched(c);try(SQLiteDatabase d=MarketCollector.db(c)){
             for(String id:ids){
                 try(Cursor r=d.rawQuery("SELECT payload,seen,session FROM cards WHERE id=? ORDER BY session DESC,seen DESC LIMIT 1",new String[]{id})){
-                    JSONObject row=r.moveToFirst()?new JSONObject(r.getString(0)):new JSONObject().put("id",id);
+                    JSONObject row=r.moveToFirst()?new JSONObject(r.getString(0)):MarketWorkflow.known(c,id);if(row==null)row=new JSONObject().put("id",id);
                     if(r.getCount()>0){row.put("observed_at_ms",r.getLong(1));row.put("last_session_ms",r.getLong(2));}
                     row.put("ricardo_url_candidate",link(id));a.put(row);
                 }
