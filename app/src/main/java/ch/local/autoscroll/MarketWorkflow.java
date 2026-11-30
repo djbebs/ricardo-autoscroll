@@ -73,11 +73,11 @@ final class MarketWorkflow {
         String id=row.optString("id");long imported=rec.optLong("imported_at_ms");
         // Only adjust margin if the original price is explicit and the same sale mode is identifiable.
         java.util.regex.Matcher m=java.util.regex.Pattern.compile("Prix relevé ([0-9]+(?:[.,][0-9]+)?) CHF").matcher(rec.optString("reason"));
-        double max=rec.optDouble("max_buy_chf",Double.NaN),base=m.find()?price(m.group(1)):Double.NaN;
+        double max=rec.optDouble("max_buy_chf",Double.NaN),base=rec.optDouble("reference_price_chf",Double.NaN);if(!Double.isFinite(base)&&m.find())base=price(m.group(1));
         String mode="";long seen=0;double latest=Double.NaN;
         if(Double.isFinite(base)&&imported>0)try(SQLiteDatabase d=db(c);Cursor r=d.rawQuery("SELECT payload,seen FROM cards WHERE id=? AND seen<=? ORDER BY seen DESC LIMIT 1",new String[]{id,String.valueOf(imported)})){
             if(r.moveToFirst()){JSONObject old=new JSONObject(r.getString(0));boolean auction=Double.compare(price(old.optString("auction_price_raw")),base)==0,buy=Double.compare(price(old.optString("buy_now_price_raw")),base)==0;
-                if(auction!=buy)mode=auction?"auction_price_raw":"buy_now_price_raw";
+                String declared=rec.optString("reference_price_mode");if((declared.equals("auction")||declared.equals("auction_price_raw"))&&auction)mode="auction_price_raw";else if((declared.equals("buy_now")||declared.equals("buy_now_price_raw"))&&buy)mode="buy_now_price_raw";else if(declared.isEmpty()&&auction!=buy)mode=auction?"auction_price_raw":"buy_now_price_raw";
             }
         }
         if(!mode.isEmpty()){
