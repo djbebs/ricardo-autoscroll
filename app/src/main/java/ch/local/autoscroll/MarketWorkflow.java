@@ -18,8 +18,8 @@ final class MarketWorkflow {
     static JSONObject known(Context c,String id)throws Exception{
         if(!id.matches("[0-9]{6,15}"))return null;
         try(SQLiteDatabase d=db(c);Cursor r=d.rawQuery("SELECT payload,seen,favorite FROM cards WHERE id=? ORDER BY seen DESC",new String[]{id})){
-            JSONObject fallback=null;while(r.moveToNext()){JSONObject a=new JSONObject(r.getString(0));a.put("observed_at_ms",r.getLong(1));a.put("favorite",r.getString(2));if(fallback==null)fallback=a;if(a.has("title"))return a;}return fallback;
-        }
+            JSONObject fallback=null;while(r.moveToNext()){JSONObject a=new JSONObject(r.getString(0));a.put("observed_at_ms",r.getLong(1));a.put("favorite",r.getString(2));if(fallback==null)fallback=a;if(a.has("title"))return a;}if(fallback!=null)return fallback;}
+        JSONObject scanned=detail(c,id);if(scanned==null)return null;JSONObject row=new JSONObject().put("id",id).put("title",scanned.optString("pdp_title_raw")).put("observed_at_ms",scanned.optLong("observed_at_ms")).put("favorite","Scan individuel");JSONObject fields=scanned.optJSONObject("fields");if(fields!=null)for(String key:new String[]{"auction_price_raw","buy_now_price_raw","bid_count_raw","end_status","delivery"})if(fields.has(key))row.put(key,fields.get(key));return row;
     }
     static JSONArray validate(Context c,String raw)throws Exception{
         if(raw.length()>1000000)throw new IOException("Import supérieur à 1 Mo");
@@ -33,14 +33,19 @@ final class MarketWorkflow {
                 JSONObject r=rows.getJSONObject(i);String id=r.optString("id"),decision=r.optString("decision").trim().toUpperCase(Locale.ROOT);
                 if(!id.matches("[0-9]{6,15}")||!ids.add(id))throw new IOException("ID invalide ou répété : "+id);
                 if(!Arrays.asList("ACHETER","SURVEILLER","PASSER").contains(decision))throw new IOException("Décision invalide : "+id);
-                try(Cursor q=d.rawQuery("SELECT 1 FROM cards WHERE id=? LIMIT 1",new String[]{id})){if(!q.moveToFirst())throw new IOException("ID absent de l’historique : "+id);}
+                try(Cursor q=d.rawQuery("SELECT 1 FROM cards WHERE id=? UNION SELECT 1 FROM detail_observations WHERE id=? LIMIT 1",new String[]{id,id})){if(!q.moveToFirst())throw new IOException("ID absent de l’historique : "+id);}
                 JSONObject a=new JSONObject();a.put("id",id);a.put("decision",decision);a.put("source","chatgpt_import_non_verifie");
-                for(String field:new String[]{"max_buy_chf","resale_chf","net_margin_chf","repair_chf","repair_minutes"}){
+                for(String field:new String[]{"max_buy_chf","resale_chf","net_margin_chf","repair_chf","repair_minutes","commission_chf","transport_chf","other_cost_chf","reference_price_chf"}){
                     if(!r.has(field)||r.isNull(field))continue;double value=r.getDouble(field);
                     if(!Double.isFinite(value)||Math.abs(value)>10000000||(!field.equals("net_margin_chf")&&value<0))throw new IOException("Valeur invalide : "+field+" / "+id);
                     a.put(field,value);
                 }
                 String reason=r.optString("reason","");if(reason.length()>4000)throw new IOException("Commentaire trop long");a.put("reason",reason);
+                for(String key:new String[]{"brand","model","condition_report","confidence","reference_price_mode"})if(r.has(key)&&!r.isNull(key))a.put(key,r.optString(key).substring(0,Math.min(1000,r.optString(key).length())));
+                for(String key:new String[]{"checks","comparables","seasonality"})if(r.has(key)&&!r.isNull(key)){
+                    Object v=r.get(key);if(v.toString().length()>16000)throw new IOException("Section trop longue : "+key);
+                    if((key.equals("seasonality")&&v instanceof JSONObject)||(!key.equals("seasonality")&&v instanceof JSONArray))a.put(key,v);
+                }
                 valid.put(a);
             }
         }return valid;
@@ -110,24 +115,50 @@ final class MarketWorkflow {
     static String armedId(Context c){return c.getSharedPreferences("detail_v65",0).getString("id","");}
     static String armedTitle(Context c){return c.getSharedPreferences("detail_v65",0).getString("title","");}
     static String normalized(String s){return s.trim().replaceAll("\\s+"," ").toLowerCase(Locale.ROOT);}
-    // Only fields actually exposed on the verified PDP. No guessed description or condition.
+    static String idFromUrl(String raw){
+        try{android.net.Uri u=android.net.Uri.parse(raw.trim());String host=u.getHost();if(host==null||!(host.equalsIgnoreCase("ricardo.ch")||host.equalsIgnoreCase("www.ricardo.ch")))return "";
+            String p=u.getPath();if(p==null||!p.matches("/(?:fr|de|it|en)/a/[^/]+/?"))return "";
+            java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?:/|-)([0-9]{6,15})/?$").matcher(p);return m.find()?m.group(1):"";
+        }catch(Exception e){return "";}
+    }
     static JSONObject parseDetail(Context c,JSONArray nodes)throws Exception{
-        String id=armedId(c),expected=armedTitle(c);
-        if(!id.matches("[0-9]{6,15}")||expected.isEmpty()||System.currentTimeMillis()-c.getSharedPreferences("detail_v65",0).getLong("armed_ms",0)>30*60000L)throw new IOException("Ouvrez d’abord une annonce depuis Marché");
-        String title="";JSONObject fields=new JSONObject();
+        String title="";JSONObject fields=new JSONObject();Set<String> explicit=new HashSet<>();
         for(int i=0;i<nodes.length();i++){
             JSONObject n=nodes.getJSONObject(i);String resource=n.optString("view_resource_id"),v=n.optString("text").trim();
+            if(v.isEmpty())v=n.optString("content_description").trim();
             if(resource.equals("com.qxl.Client:id/pdp.title-text"))title=v;
             if(resource.equals("com.qxl.Client:id/pdp.price.auction-bid-count")&&!v.isEmpty())fields.put("bid_count_raw",v);
-            if(v.matches("(?i)Next bid [0-9'’., ]+"))fields.put("next_bid_label_raw",v);
-            if(v.matches("(?i)Buy now price [0-9'’., ]+"))fields.put("buy_now_label_raw",v);
+            if(v.matches("(?i)(Starting bid|Next bid|Current bid) [0-9'’., ]+")){
+                fields.put("auction_label_raw",v);fields.put("auction_price_raw",v.replaceFirst("(?i)^(Starting bid|Next bid|Current bid) ",""));
+            }
+            if(v.matches("(?i)Buy now price [0-9'’., ]+")){fields.put("buy_now_label_raw",v);fields.put("buy_now_price_raw",v.replaceFirst("(?i)^Buy now price ",""));}
+            if(resource.startsWith("com.qxl.Client:id/pdp.")&&!v.isEmpty()){
+                if(resource.matches(".*(?:description-text|description\\.text)$"))fields.put("description_raw",v);
+                if(resource.matches(".*(?:condition-text|condition\\.text)$"))fields.put("condition_raw",v);
+                if(resource.matches(".*(?:end-date|end-status|end-time)$"))fields.put("end_status",v);
+                if(resource.matches(".*(?:article-id|article-id-text)$")&&v.matches("[0-9]{6,15}"))explicit.add(v);
+                JSONArray urls=n.optJSONArray("explicit_ricardo_links");if(urls!=null)for(int j=0;j<urls.length();j++){String id=idFromUrl(urls.optString(j));if(!id.isEmpty())explicit.add(id);}
+            }
         }
-        String a=normalized(expected),b=normalized(title);
-        if(b.isEmpty()||!(a.equals(b)||(expected.length()>=55&&b.startsWith(a))))throw new IOException("Titre fiche différent ou non visible. Revenez en haut de la fiche.");
-        JSONObject out=new JSONObject();out.put("id",id);out.put("pdp_title_raw",title);out.put("identity_method","user_opened_id_and_matching_title_not_independently_verified");out.put("fields",fields);out.put("observed_at_ms",System.currentTimeMillis());return out;
+        if(title.isEmpty())throw new IOException("Titre de fiche non visible. Remontez en haut de l’annonce puis réessayez.");
+        String id="",method="id_missing";
+        if(explicit.size()==1){id=explicit.iterator().next();method="pdp_exposed_candidate";}
+        else if(explicit.isEmpty()){
+            String expected=armedTitle(c),armed=armedId(c);
+            if(armed.matches("[0-9]{6,15}")&&!expected.isEmpty()&&System.currentTimeMillis()-c.getSharedPreferences("detail_v65",0).getLong("armed_ms",0)<30*60000L&&(normalized(title).equals(normalized(expected))||(expected.length()>=55&&normalized(title).startsWith(normalized(expected))))){id=armed;method="opened_id_title_match";}
+        }
+        JSONObject out=new JSONObject();out.put("id",id);out.put("pdp_title_raw",title);out.put("identity_method",method);out.put("fields",fields);out.put("observed_at_ms",System.currentTimeMillis());return out;
+    }
+    static void draft(Context c,JSONObject row){c.getSharedPreferences("scanner_v67",0).edit().putString("draft",row.toString()).apply();}
+    static JSONObject draft(Context c)throws JSONException{return new JSONObject(c.getSharedPreferences("scanner_v67",0).getString("draft","{}"));}
+    static JSONArray scanned(Context c)throws Exception{
+        JSONArray out=new JSONArray();try(SQLiteDatabase d=db(c);Cursor r=d.rawQuery("SELECT id,MAX(seen) FROM detail_observations GROUP BY id ORDER BY MAX(seen) DESC",null)){while(r.moveToNext()){JSONObject a=known(c,r.getString(0));if(a!=null)out.put(a);}}return out;
+    }
+    static JSONArray priceHistory(Context c,String id)throws Exception{
+        JSONArray out=new JSONArray();try(SQLiteDatabase d=db(c);Cursor r=d.rawQuery("SELECT seen,payload FROM cards WHERE id=? ORDER BY seen DESC LIMIT 100",new String[]{id})){while(r.moveToNext()){JSONObject row=new JSONObject(r.getString(1));row.put("observed_at_ms",r.getLong(0));out.put(row);}}return out;
     }
     static void saveDetail(Context c,JSONObject a)throws Exception{
-        String id=a.getString("id");if(known(c,id)==null)throw new IOException("ID absent");
+        String id=a.getString("id");if(!id.matches("[0-9]{6,15}"))throw new IOException("ID invalide");
         JSONObject previous=detail(c,id);if(previous!=null)for(String key:new String[]{"manual_condition","manual_description","manual_input_at_ms"})if(!a.has(key)&&previous.has(key))a.put(key,previous.get(key));
         if(a.has("pdp_title_raw")&&!a.has("pdp_observed_at_ms"))a.put("pdp_observed_at_ms",a.optLong("observed_at_ms",System.currentTimeMillis()));
         long seen=System.currentTimeMillis();a.put("observed_at_ms",seen);
