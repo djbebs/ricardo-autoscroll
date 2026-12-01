@@ -182,7 +182,7 @@ final class MarketCollector {
         worker.submit(()->{}).get();
         JSONArray rows=latest(c);
         if(!asCsv){
-            JSONObject root=new JSONObject();root.put("schema",1);root.put("app_version","6.9");root.put("session_started_ms",sessionId(c));
+            JSONObject root=new JSONObject();root.put("schema",1);root.put("app_version","7.0");root.put("session_started_ms",sessionId(c));
             root.put("note","Prix et dates bruts affichés; absence de champ non interprétée; brand_candidate non confirmé; partial signifie titre ou prix absent; missing_fields détaille les champs manquants. Titres de 60 caractères potentiellement tronqués. Dates par champ lorsque disponibles. Historique par session, pas prix de vente final. new_to_local_history signifie jamais vu dans les sessions locales conservées, pas nécessairement nouvelle annonce Ricardo. Couverture non exhaustive.");
             root.put("collector_diagnostic",diagnostic(c));MarketReview.addLinks(rows);root.put("articles",rows);out.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
         }else{
