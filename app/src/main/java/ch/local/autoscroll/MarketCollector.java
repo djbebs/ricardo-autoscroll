@@ -29,7 +29,7 @@ final class MarketCollector {
         c.getSharedPreferences("market_v62",0).edit().putLong("session",session).remove("collector_diag").apply();
         final long s=session;worker.execute(()->{if(sessionId(c)==s){ids.clear();uniqueCount=samples=emptySamples=errors=0;saveStats(c);}});
     }
-    static void end(Context c,Runnable after){session=0;worker.execute(()->{saveStats(c);new android.os.Handler(android.os.Looper.getMainLooper()).post(after);});}
+    static void end(Context c,Runnable after){session=0;worker.execute(()->{saveStats(c);try{JSONArray rows=latest(c);int incomplete=0,missing=0;for(int i=0;i<rows.length();i++){JSONObject a=rows.getJSONObject(i);if(incomplete(a))incomplete++;if(!hasPrice(a))missing++;}String report=diagnostic(c)+" · "+incomplete+" incomplets · "+missing+" sans prix";c.getSharedPreferences("market_v62",0).edit().putString("collector_diag",report).apply();}catch(Exception e){android.util.Log.w("MarketCollector","Quality summary unavailable",e);}new android.os.Handler(android.os.Looper.getMainLooper()).post(after);});}
     static void drain()throws Exception{worker.submit(()->{}).get();}
     static SQLiteDatabase db(Context c){
         SQLiteDatabase d=c.openOrCreateDatabase("market_v62.db",Context.MODE_PRIVATE,null);
@@ -43,6 +43,14 @@ final class MarketCollector {
     private static boolean below(String p,String root){return p.startsWith(root+"/");}
     private static String type(JSONObject n){String id=str(n,"view_resource_id");return id.startsWith(PREFIX)?id.substring(PREFIX.length()):"";}
     private static void put(JSONObject o,String k,String v)throws JSONException{if(!v.trim().isEmpty())o.put(k,v);}
+    static boolean hasPrice(JSONObject row){
+        return !row.optString("auction_price_raw","").trim().isEmpty()||!row.optString("buy_now_price_raw","").trim().isEmpty();
+    }
+    static boolean incomplete(JSONObject row){return row.optString("title","").trim().isEmpty()||!hasPrice(row);}
+    static void markQuality(JSONObject row)throws JSONException{
+        JSONArray missing=new JSONArray();if(row.optString("title","").trim().isEmpty())missing.put("title");if(!hasPrice(row))missing.put("price");
+        row.put("partial",missing.length()>0);row.put("price_missing",!hasPrice(row));row.put("missing_fields",missing);
+    }
     // Only explicitly identified article cards are parsed. Price labels must be inside the same price block.
     static JSONArray parse(JSONArray nodes)throws JSONException{
         LinkedHashMap<String,JSONObject> byPath=new LinkedHashMap<>();
@@ -83,7 +91,7 @@ final class MarketCollector {
                 if(brand!=null&&type(brand).isEmpty()&&brand.optInt("children",-1)==0)put(card,"brand_candidate",value(brand));
             }catch(NumberFormatException ignored){}
             if(unknown.length()>0)card.put("unclassified_prices",unknown);
-            card.put("partial",!card.has("title"));
+            markQuality(card);
             result.put(card);
         }
         return result;
@@ -118,7 +126,7 @@ final class MarketCollector {
                                     if(!stamps.has("title")||stamps.optLong("title")!=seen)if(previous.optBoolean("title_possibly_truncated"))card.put("title_possibly_truncated",true);
                                 }
                             }
-                            card.put("partial",!card.has("title"));card.put("field_observed_at_ms",stamps);
+                            markQuality(card);card.put("field_observed_at_ms",stamps);
                             ContentValues v=new ContentValues();v.put("session",s);v.put("id",id);v.put("favorite",favorite);v.put("seen",seen);v.put("payload",card.toString());
                             if(d.insertWithOnConflict("cards",null,v,SQLiteDatabase.CONFLICT_REPLACE)<0)throw new IOException("SQLite insert failed");
                         }
@@ -133,7 +141,7 @@ final class MarketCollector {
         long s=sessionId(c);LinkedHashMap<String,JSONObject> unique=new LinkedHashMap<>();
         try(SQLiteDatabase d=db(c);Cursor rows=d.rawQuery("SELECT id,favorite,seen,payload,(SELECT MIN(prior.session) FROM cards prior WHERE prior.id=cards.id) FROM cards WHERE session=? ORDER BY seen DESC",new String[]{String.valueOf(s)})){
             while(rows.moveToNext()){
-                String id=rows.getString(0),fav=rows.getString(1);JSONObject item=new JSONObject(rows.getString(3));
+                String id=rows.getString(0),fav=rows.getString(1);JSONObject item=new JSONObject(rows.getString(3));markQuality(item);
                 item.put("observed_at_ms",rows.getLong(2));long first=rows.getLong(4);item.put("first_local_session_ms",first);item.put("new_to_local_history",first==s);JSONObject old=unique.get(id);
                 if(old==null){item.put("favorites",new JSONArray().put(fav));unique.put(id,item);}
                 else{
@@ -141,6 +149,10 @@ final class MarketCollector {
                     for(int j=0;j<favorites.length();j++)if(fav.equals(favorites.optString(j)))has=true;
                     if(!has)favorites.put(fav);
                     if(old.optBoolean("partial")&&!item.optBoolean("partial")){item.put("favorites",favorites);unique.put(id,item);}
+                    else if(old.optBoolean("partial")){JSONObject stamps=old.optJSONObject("field_observed_at_ms");if(stamps==null)stamps=new JSONObject();JSONObject incoming=item.optJSONObject("field_observed_at_ms");for(String f:FIELDS)if(!old.has(f)&&item.has(f)){
+                        if((f.equals("auction_price_raw")||f.equals("bid_count_raw"))&&(old.has("auction_price_raw")||old.has("bid_count_raw")))continue;
+                        old.put(f,item.get(f));stamps.put(f,incoming==null?item.optLong("observed_at_ms"):incoming.optLong(f,item.optLong("observed_at_ms")));
+                    }old.put("field_observed_at_ms",stamps);markQuality(old);}
                 }
             }
         }
@@ -148,7 +160,7 @@ final class MarketCollector {
     }
     static String summary(Context c){
         try{JSONArray a=latest(c);int full=0;for(int i=0;i<a.length();i++)if(!a.getJSONObject(i).optBoolean("partial"))full++;
-            return a.length()+" ID uniques · "+full+" avec titre · "+(a.length()-full)+" partiels";
+            int noPrice=0;for(int i=0;i<a.length();i++)if(!hasPrice(a.getJSONObject(i)))noPrice++;return a.length()+" ID uniques · "+full+" avec titre et prix · "+(a.length()-full)+" incomplets · "+noPrice+" sans prix";
         }catch(Exception e){return "Collecte indisponible";}
     }
     private static String csv(String s){
@@ -161,7 +173,7 @@ final class MarketCollector {
         try(SQLiteDatabase d=db(c);Cursor rows=d.rawQuery("SELECT session,id,favorite,seen,payload FROM cards ORDER BY session,id,favorite",null);
             BufferedWriter w=new BufferedWriter(new OutputStreamWriter(out,StandardCharsets.UTF_8))){
             while(rows.moveToNext()){
-                JSONObject item=new JSONObject(rows.getString(4));item.put("session_started_ms",rows.getLong(0));item.put("id",rows.getString(1));item.put("favorite",rows.getString(2));item.put("observed_at_ms",rows.getLong(3));
+                JSONObject item=new JSONObject(rows.getString(4));markQuality(item);item.put("session_started_ms",rows.getLong(0));item.put("id",rows.getString(1));item.put("favorite",rows.getString(2));item.put("observed_at_ms",rows.getLong(3));
                 w.write(item.toString());w.newLine();
             }w.flush();
         }
@@ -170,8 +182,8 @@ final class MarketCollector {
         worker.submit(()->{}).get();
         JSONArray rows=latest(c);
         if(!asCsv){
-            JSONObject root=new JSONObject();root.put("schema",1);root.put("app_version","6.8");root.put("session_started_ms",sessionId(c));
-            root.put("note","Prix et dates bruts affichés; absence de champ non interprétée; brand_candidate non confirmé; partial signifie titre absent. Titres de 60 caractères potentiellement tronqués. Dates par champ lorsque disponibles. Historique par session, pas prix de vente final. new_to_local_history signifie jamais vu dans les sessions locales conservées, pas nécessairement nouvelle annonce Ricardo. Couverture non exhaustive.");
+            JSONObject root=new JSONObject();root.put("schema",1);root.put("app_version","6.9");root.put("session_started_ms",sessionId(c));
+            root.put("note","Prix et dates bruts affichés; absence de champ non interprétée; brand_candidate non confirmé; partial signifie titre ou prix absent; missing_fields détaille les champs manquants. Titres de 60 caractères potentiellement tronqués. Dates par champ lorsque disponibles. Historique par session, pas prix de vente final. new_to_local_history signifie jamais vu dans les sessions locales conservées, pas nécessairement nouvelle annonce Ricardo. Couverture non exhaustive.");
             root.put("collector_diagnostic",diagnostic(c));MarketReview.addLinks(rows);root.put("articles",rows);out.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
         }else{
             StringBuilder b=new StringBuilder("\uFEFFid;favorites;observed_at_ms;partial");
