@@ -60,16 +60,18 @@ final class MarketWorkflow {
         if(raw.length()>MAX_IMPORT_BYTES||raw.getBytes(StandardCharsets.UTF_8).length>MAX_IMPORT_BYTES)throw new IOException("Import supérieur à 10 Mio : fractionnez le JSON");
         String text=raw.trim();if(text.startsWith("\uFEFF"))text=text.substring(1).trim();
         if(text.startsWith("```")){int first=text.indexOf('\n'),last=text.lastIndexOf("```");if(first>=0&&last>first)text=text.substring(first+1,last).trim();}
-        JSONObject root=new JSONObject(text);JSONArray rows=root.getJSONArray("recommendations");
-        if(rows.length()==0||rows.length()>MAX_IMPORT_ROWS)throw new IOException("1 à 5000 recommandations requises par fichier");
+        JSONObject root=new JSONObject(text);JSONArray rows=root.getJSONArray("recommendations");String batch=root.optString("batch_id","");if(root.isNull("batch_id"))batch="";
+        if(rows.length()>MAX_IMPORT_ROWS)throw new IOException("5000 recommandations maximum par fichier");if(rows.length()==0&&batch.isEmpty())throw new IOException("Lot vide sans référence");
         JSONArray valid=new JSONArray();Set<String> ids=new HashSet<>();
         try(SQLiteDatabase d=db(c)){
+            double target=batch.isEmpty()?MarketEngine.target(c):MarketEngine.batchTarget(d,batch);
             for(int i=0;i<rows.length();i++){
                 JSONObject r=rows.getJSONObject(i);String id=r.optString("id"),decision=r.optString("decision").trim().toUpperCase(Locale.ROOT);
                 if(!id.matches("[0-9]{6,15}")||!ids.add(id))throw new IOException("ID invalide ou répété : "+id);
                 if(!Arrays.asList("ACHETER","SURVEILLER","PASSER",PENDING,"A ANALYSER").contains(decision))throw new IOException("Décision invalide : "+id);
                 try(Cursor q=d.rawQuery("SELECT 1 FROM cards WHERE id=? UNION SELECT 1 FROM detail_observations WHERE id=? LIMIT 1",new String[]{id,id})){if(!q.moveToFirst())throw new IOException("ID absent de l’historique : "+id);}
-                JSONObject a=new JSONObject();a.put("id",id);a.put("decision","A ANALYSER".equals(decision)?PENDING:decision);a.put("source","chatgpt_import_non_verifie");
+                MarketEngine.checkItem(d,batch,id);
+                JSONObject a=new JSONObject();a.put("id",id);if(!batch.isEmpty())a.put("batch_id",batch);if(r.has("analysis_origin")&&!r.isNull("analysis_origin"))a.put("analysis_origin",r.optString("analysis_origin"));a.put("decision","A ANALYSER".equals(decision)?PENDING:decision);a.put("source","chatgpt_import_non_verifie");
                 for(String field:new String[]{"max_buy_chf","resale_chf","net_margin_chf","repair_chf","repair_minutes","commission_chf","transport_chf","other_cost_chf","reference_price_chf"}){
                     if(!r.has(field)||r.isNull(field))continue;double value=r.getDouble(field);
                     if(!Double.isFinite(value)||Math.abs(value)>10000000||(!field.equals("net_margin_chf")&&value<0))throw new IOException("Valeur invalide : "+field+" / "+id);
@@ -84,6 +86,7 @@ final class MarketWorkflow {
                 String declared=r.optString("analysis_level","").trim().toUpperCase(Locale.ROOT);
                 if(!declared.isEmpty()&&!Arrays.asList("AUCUNE","PRELIMINAIRE","PRÉLIMINAIRE","APPROFONDIE").contains(declared))throw new IOException("Niveau d’analyse invalide : "+id);
                 int quality=declared.equals("APPROFONDIE")?2:declared.equals("AUCUNE")?0:reason.trim().isEmpty()?0:1;
+                if(!batch.isEmpty()||r.optBoolean("economics_local",false)){MarketEngine.calculate(a,target);}
                 if(quality==2&&(!deepEvidence(a)||PENDING.equals(a.optString("decision")))){quality=reason.trim().isEmpty()?0:1;a.put("analysis_downgrade_reason","Justification approfondie ou preuves structurées insuffisantes");}
                 if(quality==0||("PASSER".equals(a.optString("decision"))&&quality<2)){a.put("requested_decision",a.optString("decision"));a.put("decision",PENDING);}
                 a.put("analysis_level",levelName(quality));
@@ -91,25 +94,27 @@ final class MarketWorkflow {
             }
         }return valid;
     }
-    static int save(Context c,JSONArray rows)throws Exception{
-        int saved=0;
-        try(SQLiteDatabase d=db(c)){d.beginTransaction();try{
+    static MarketEngine.Stats importRows(Context c,JSONArray rows,boolean commit)throws Exception{
+        MarketEngine.Stats stats=new MarketEngine.Stats();
+        try(SQLiteDatabase d=db(c)){
+            MarketEngine.tables(d);if(commit)d.beginTransaction();try{
+            String batch=rows.length()==0?"":rows.getJSONObject(0).optString("batch_id","");
+            stats.batch=MarketEngine.batchReference(d,batch);
             for(int i=0;i<rows.length();i++){
-                JSONObject a=rows.getJSONObject(i);String id=a.getString("id");String old=null;
+                JSONObject a=rows.getJSONObject(i);String id=a.getString("id"),old=null;
                 try(Cursor q=d.rawQuery("SELECT payload FROM recommendations WHERE id=?",new String[]{id})){if(q.moveToFirst())old=q.getString(0);}
-                if(old!=null){
-                    JSONObject previous=new JSONObject(old);
-                    if(level(previous)>level(a))continue;
-                    // Preserve legacy or prior decisions and evidence when an equal/higher level supersedes them.
-                    ContentValues archive=new ContentValues();archive.put("id",id);archive.put("archived_at",System.currentTimeMillis());archive.put("payload",old);
-                    if(d.insert("recommendation_history",null,archive)<0)throw new IOException("Archivage recommandation");
-                }
+                JSONObject previous=old==null?null:new JSONObject(old);
+                String skip=MarketEngine.skip(previous,a);MarketEngine.count(stats,previous,a,skip);
+                if(!skip.isEmpty()||!commit)continue;
+                if(old!=null){ContentValues archive=new ContentValues();archive.put("id",id);archive.put("archived_at",System.currentTimeMillis());archive.put("payload",old);if(d.insert("recommendation_history",null,archive)<0)throw new IOException("Archivage recommandation");}
                 a.put("imported_at_ms",System.currentTimeMillis());ContentValues v=new ContentValues();v.put("id",id);v.put("payload",a.toString());
-                if(d.insertWithOnConflict("recommendations",null,v,SQLiteDatabase.CONFLICT_REPLACE)<0)throw new IOException("Import SQLite");saved++;
+                if(d.insertWithOnConflict("recommendations",null,v,SQLiteDatabase.CONFLICT_REPLACE)<0)throw new IOException("Import SQLite");
             }
-            d.setTransactionSuccessful();
-        }finally{d.endTransaction();}}return saved;
+            if(commit){MarketEngine.recordImport(d,batch,stats);d.setTransactionSuccessful();}
+            }finally{if(commit)d.endTransaction();}
+        }return stats;
     }
+    static int save(Context c,JSONArray rows)throws Exception{return importRows(c,rows,true).saved;}
     static final class AnalysisProgress{
         int total,none,preliminary,deep,buy,watch,pass,pendingDecision;
         String summary(){return deep+"/"+total+" analyses approfondies ("+(total==0?"0":String.format(Locale.FRANCE,"%.1f",100.0*deep/total))+" %)\n"+preliminary+" préliminaires · "+none+" sans analyse · "+(total-deep)+" restant à traiter";}
