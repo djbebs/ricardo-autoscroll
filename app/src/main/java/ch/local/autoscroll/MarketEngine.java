@@ -45,10 +45,10 @@ final class MarketEngine {
   return a.optJSONObject("analysis_evidence")!=null||number(a,"reference_price_chf")||MarketWorkflow.hasText(a,"condition_report")||MarketWorkflow.hasText(a,"model")||(a.optJSONArray("comparables")!=null&&a.optJSONArray("comparables").length()>0);
  }
  static final class Stats{
-  int received,saved,newDeep,updatedDeep,newPreliminary,updatedPreliminary,reused,untreated,protectedCount,unchanged,noEvidence;
+  int taskCount=-1,batchUseful=-1;int received,saved,newDeep,updatedDeep,newPreliminary,updatedPreliminary,reused,untreated,protectedCount,unchanged,noEvidence;
   final Set<String> changedIds=new LinkedHashSet<>();String batch="";
   int ignored(){return received-saved;}
-  String summary(){return (batch.isEmpty()?"Lot ancien ou non associé":"Lot "+batch)+"\n"+received+" résultats reçus · "+saved+" modifications utiles\n"+newDeep+" nouvelles approfondies · "+updatedDeep+" approfondies actualisées\n"+newPreliminary+" nouvelles préliminaires · "+updatedPreliminary+" préliminaires actualisées\n"+reused+" reconduites · "+unchanged+" identiques · "+untreated+" non traitées · "+protectedCount+" protégées · "+noEvidence+" sans information exploitable";}
+  String summary(){return (batch.isEmpty()?"Lot ancien ou non associé":"Lot "+batch)+(taskCount>=0?" · "+taskCount+" tâches, "+batchUseful+" ID avec modification utile sur ce lot":"")+"\n"+received+" résultats reçus · "+saved+" modifications utiles\n"+newDeep+" nouvelles approfondies · "+updatedDeep+" approfondies actualisées\n"+newPreliminary+" nouvelles préliminaires · "+updatedPreliminary+" préliminaires actualisées\n"+reused+" reconduites · "+unchanged+" identiques · "+untreated+" non traitées · "+protectedCount+" protégées · "+noEvidence+" sans information exploitable";}
  }
  // Return why an item must not replace the existing analysis.
  static String skip(JSONObject previous,JSONObject a)throws JSONException{
@@ -61,7 +61,7 @@ final class MarketEngine {
   if(previous!=null&&MarketWorkflow.level(previous)==1&&MarketWorkflow.level(a)==1){
    for(String k:new String[]{"analysis_evidence","reference_price_chf","reference_price_mode","reference_price_source_url","reference_price_checked_date","comparables","brand","model","condition_report","checks"}){
     Object v=previous.opt(k),n=a.opt(k);
-    if(v==null||v==JSONObject.NULL)continue;
+    if(v==null||v==JSONObject.NULL||(v instanceof JSONArray&&((JSONArray)v).length()==0))continue;
     if(n==null||n==JSONObject.NULL||(n instanceof JSONArray&&((JSONArray)n).length()==0))return "protected";
    }
   }
@@ -75,6 +75,8 @@ final class MarketEngine {
  static void tables(SQLiteDatabase d){
   d.execSQL("CREATE TABLE IF NOT EXISTS analysis_batches_v76(batch_id TEXT PRIMARY KEY,reference TEXT NOT NULL,scope TEXT NOT NULL,at_ms INTEGER NOT NULL,target REAL NOT NULL)");
   d.execSQL("CREATE TABLE IF NOT EXISTS analysis_batch_items_v76(batch_id TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(batch_id,id))");
+  d.execSQL("CREATE TABLE IF NOT EXISTS analysis_batch_results_v76(batch_id TEXT NOT NULL,id TEXT NOT NULL,PRIMARY KEY(batch_id,id))");
+  d.execSQL("CREATE INDEX IF NOT EXISTS batch_items_by_id_v76 ON analysis_batch_items_v76(id,batch_id)");
   d.execSQL("CREATE TABLE IF NOT EXISTS analysis_imports_v76(at_ms INTEGER NOT NULL,batch_id TEXT,summary TEXT NOT NULL)");
  }
  static void recordBatch(Context c,String id,String ref,String scope,long at,Set<String> ids,double target)throws Exception{
@@ -93,6 +95,16 @@ final class MarketEngine {
  static void checkItem(SQLiteDatabase d,String batch,String id)throws Exception{
   if(batch.isEmpty())return;
   try(Cursor q=d.rawQuery("SELECT 1 FROM analysis_batch_items_v76 WHERE batch_id=? AND id=?",new String[]{batch,id})){if(!q.moveToFirst())throw new java.io.IOException("ID hors lot : "+id);}
+ }
+ static Map<String,Long> lastBatchTimes(Context c)throws Exception{
+  Map<String,Long> out=new HashMap<>();try(SQLiteDatabase d=MarketCollector.db(c)){tables(d);try(Cursor q=d.rawQuery("SELECT i.id,MAX(b.at_ms) FROM analysis_batch_items_v76 i JOIN analysis_batches_v76 b ON b.batch_id=i.batch_id WHERE b.scope LIKE 'pending:%' GROUP BY i.id",null)){while(q.moveToNext())out.put(q.getString(0),q.getLong(1));}}return out;
+ }
+ static void batchStats(SQLiteDatabase d,String batch,Stats s,boolean commit)throws Exception{
+  if(batch.isEmpty())return;
+  try(Cursor q=d.rawQuery("SELECT COUNT(*) FROM analysis_batch_items_v76 WHERE batch_id=?",new String[]{batch})){if(q.moveToFirst())s.taskCount=q.getInt(0);}
+  Set<String> useful=new HashSet<>(s.changedIds);try(Cursor q=d.rawQuery("SELECT id FROM analysis_batch_results_v76 WHERE batch_id=?",new String[]{batch})){while(q.moveToNext())useful.add(q.getString(0));}
+  s.batchUseful=useful.size();
+  if(commit)for(String id:s.changedIds){ContentValues v=new ContentValues();v.put("batch_id",batch);v.put("id",id);d.insertWithOnConflict("analysis_batch_results_v76",null,v,SQLiteDatabase.CONFLICT_IGNORE);}
  }
  static void recordImport(SQLiteDatabase d,String batch,Stats s){
   tables(d);ContentValues v=new ContentValues();v.put("at_ms",System.currentTimeMillis());v.put("batch_id",batch);v.put("summary",s.summary());d.insertOrThrow("analysis_imports_v76",null,v);
@@ -161,7 +173,6 @@ final class MarketEngine {
   doc.remove("new_articles");doc.remove("changed_articles");doc.put("articles",tasks);doc.put("task_ids",taskIds);doc.put("batch_count",tasks.length());doc.put("reference_library",refs);
   doc.put("batch_id",batch);doc.put("schema",3);doc.put("target_margin_chf",target);doc.put("app_version","7.6");
   doc.put("protocol_note","Analyser uniquement task_ids. reference_library = comparables historiques importés, pas annonces à traiter. Renvoyer uniquement nouveautés ou améliorations, avec batch_id. Les données inconnues restent absentes ou null.");
-  recordBatch(c,batch,reference,scope,at,ids,target);
   return ids;
  }
 }
