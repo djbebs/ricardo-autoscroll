@@ -1,2 +1,2 @@
 plugins { id 'com.android.application' }
-android { namespace 'ch.local.autoscroll'; compileSdk 35; defaultConfig { applicationId 'ch.local.autoscroll'; minSdk 29; targetSdk 35; versionCode 64; versionName '7.6' } }
+android { namespace 'ch.local.autoscroll'; compileSdk 35; defaultConfig { applicationId 'ch.local.autoscroll'; minSdk 29; targetSdk 35; versionCode 65; versionName '7.7' } }
