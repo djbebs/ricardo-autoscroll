@@ -111,7 +111,7 @@ final class MarketWorkflow {
     }
     static final class AnalysisProgress{
         int total,none,preliminary,deep,buy,watch,pass,pendingDecision;
-        String summary(){return deep+"/"+total+" analyses approfondies ("+(total==0?"0":String.format(Locale.FRANCE,"%.1f",100.0*deep/total))+" %)\n"+preliminary+" préliminaires · "+none+" sans analyse · "+(total-deep)+" à approfondir";}
+        String summary(){return deep+"/"+total+" analyses approfondies ("+(total==0?"0":String.format(Locale.FRANCE,"%.1f",100.0*deep/total))+" %)\n"+preliminary+" préliminaires · "+none+" sans analyse · "+(total-deep)+" restant à traiter";}
     }
     // Unique ID union over retained history, scans and imported recommendations; no historical row is deleted.
     static LinkedHashMap<String,JSONObject> analysisIndex(Context c)throws Exception{
@@ -126,8 +126,8 @@ final class MarketWorkflow {
     static JSONArray pendingRows(Context c,String filter,int limit)throws Exception{
         LinkedHashMap<String,JSONObject> index=analysisIndex(c);List<String> ids=new ArrayList<>();
         for(String id:index.keySet()){JSONObject rec=index.get(id);if(needsAnalysis(rec)&&("all".equals(filter)||("none".equals(filter)&&level(rec)==0)||("preliminary".equals(filter)&&level(rec)==1)))ids.add(id);}
-        // Stable order by numeric ID, oldest identifiers first. No export marks an ID as analysed.
-        ids.sort((a,b)->Long.compare(Long.parseLong(a),Long.parseLong(b)));
+        // Untreated first, then oldest preliminary reviews. An unsuccessful retry moves behind other preliminary reviews.
+        ids.sort((a,b)->{JSONObject x=index.get(a),y=index.get(b);int cmp=Integer.compare(level(x),level(y));if(cmp!=0)return cmp;cmp=Long.compare(x==null?0:x.optLong("imported_at_ms"),y==null?0:y.optLong("imported_at_ms"));return cmp!=0?cmp:Long.compare(Long.parseLong(a),Long.parseLong(b));});
         JSONArray out=new JSONArray();for(String id:ids){if(limit>0&&out.length()>=limit)break;JSONObject row=known(c,id);if(row==null)row=new JSONObject().put("id",id);attachAnalysis(row,index.get(id));row.put("ricardo_url_candidate",MarketReview.link(id));out.put(row);}return out;
     }
     static JSONObject recommendation(Context c,String id)throws Exception{
