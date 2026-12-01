@@ -41,7 +41,7 @@ final class MarketWorkflow {
                     a.put(field,value);
                 }
                 String reason=r.optString("reason","");if(reason.length()>4000)throw new IOException("Commentaire trop long");a.put("reason",reason);
-                for(String key:new String[]{"brand","model","condition_report","confidence","reference_price_mode"})if(r.has(key)&&!r.isNull(key))a.put(key,r.optString(key).substring(0,Math.min(1000,r.optString(key).length())));
+                for(String key:new String[]{"brand","model","condition_report","confidence","reference_price_mode","reference_price_source_url","reference_price_checked_date"})if(r.has(key)&&!r.isNull(key))a.put(key,r.optString(key).substring(0,Math.min(1000,r.optString(key).length())));
                 for(String key:new String[]{"checks","comparables","seasonality"})if(r.has(key)&&!r.isNull(key)){
                     Object v=r.get(key);if(v.toString().length()>16000)throw new IOException("Section trop longue : "+key);
                     if((key.equals("seasonality")&&v instanceof JSONObject)||(!key.equals("seasonality")&&v instanceof JSONArray))a.put(key,v);
