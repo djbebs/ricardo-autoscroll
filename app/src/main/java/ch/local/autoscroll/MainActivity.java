@@ -56,23 +56,46 @@ public class MainActivity extends Activity {
    h.post(()->{if(isFinishing()||isDestroyed())return;if(scope.equals("recommended"))recommendationView(rows,false,"",false);else renderMarketList(scope,page,rows);});
   }catch(Exception e){h.post(()->Toast.makeText(this,"Lecture impossible : "+e.getClass().getSimpleName(),Toast.LENGTH_LONG).show());}},"market-list").start();
  }
+ static String categoryLabel(String raw){
+  String s=raw.toLowerCase(java.util.Locale.ROOT);
+  if(s.equals("category: lawnmowers"))return "Tondeuses";
+  if(s.equals("category: bikes"))return "Vélos";
+  if(s.equals("category: skis"))return "Skis";
+  if(s.equals("category: barbecues"))return "Barbecues";
+  if(s.startsWith("brand:lego"))return raw.replaceFirst("(?i)^brand:lego","LEGO").replace(",From CHF "," · de ").replace(" To CHF "," à ")+" CHF";
+  return raw;
+ }
+ static boolean inCategory(org.json.JSONObject row,String category){
+  if(category.isEmpty()||category.equals(row.optString("favorite")))return true;
+  org.json.JSONArray f=row.optJSONArray("favorites");if(f!=null)for(int k=0;k<f.length();k++)if(category.equals(f.optString(k)))return true;
+  return false;
+ }
+ String selectedCategory(java.util.ArrayList<String> cats,Spinner spinner){int i=spinner.getSelectedItemPosition();return i<=0||i>=cats.size()?"":cats.get(i);}
  void recommendationView(org.json.JSONArray rows,boolean showPassed,String category,boolean affordable){recommendationView(rows,showPassed,category,affordable,0);}
  void recommendationView(org.json.JSONArray rows,boolean showPassed,String category,boolean affordable,int scrollY){
   if(isFinishing()||isDestroyed())return;
-  int buy=0,watch=0,pass=0;java.util.TreeSet<String> categories=new java.util.TreeSet<>();java.util.ArrayList<org.json.JSONObject> filtered=new java.util.ArrayList<>();
-  for(int j=0;j<rows.length();j++){org.json.JSONObject a=rows.optJSONObject(j);int rank=MarketWorkflow.decisionRank(a);if(rank==0)buy++;else if(rank==1)watch++;else pass++;org.json.JSONArray f=a.optJSONArray("favorites");if(f!=null)for(int k=0;k<f.length();k++)categories.add(f.optString(k));if(!a.optString("favorite").isEmpty())categories.add(a.optString("favorite"));if(rank==2&&!showPassed)continue;if(affordable&&a.optBoolean("above_max_buy"))continue;if(!category.isEmpty()&&!a.optString("favorites").contains(category)&&!category.equals(a.optString("favorite")))continue;filtered.add(a);}
+  java.util.TreeSet<String> categories=new java.util.TreeSet<>();for(int j=0;j<rows.length();j++){org.json.JSONObject a=rows.optJSONObject(j);if(a==null)continue;org.json.JSONArray f=a.optJSONArray("favorites");if(f!=null)for(int k=0;k<f.length();k++)if(!f.optString(k).isEmpty())categories.add(f.optString(k));if(!a.optString("favorite").isEmpty())categories.add(a.optString("favorite"));}
   ScrollView sc=new ScrollView(this);LinearLayout list=new LinearLayout(this);list.setOrientation(LinearLayout.VERTICAL);list.setPadding(dp(12),dp(8),dp(12),dp(8));sc.addView(list);
-  list.addView(label("ACHETER "+buy+"  ·  SURVEILLER "+watch+"  ·  PASSER "+pass,14,fg));
+  TextView count=label("",14,fg);list.addView(count);
   Switch passed=new Switch(this);passed.setText("Afficher les annonces écartées");passed.setTextColor(fg);passed.setChecked(showPassed);list.addView(passed);
   Switch cap=new Switch(this);cap.setText("Masquer les prix au-dessus du plafond");cap.setTextColor(fg);cap.setChecked(affordable);list.addView(cap);
-  java.util.ArrayList<String> cats=new java.util.ArrayList<>();cats.add("Tous favoris");cats.addAll(categories);Spinner spinner=new Spinner(this);spinner.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,cats));spinner.setSelection(Math.max(0,cats.indexOf(category)));list.addView(spinner);
-  Button apply=new Button(this);apply.setText("Appliquer les filtres");list.addView(apply);list.addView(label("Estimations non vérifiées · prix du dernier relevé, pas en direct.",12,muted));
-  AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Mes recommandations · "+filtered.size()).setView(sc).setPositiveButton("Fermer",null).create();
-  apply.setOnClickListener(v->{dialog.dismiss();recommendationView(rows,passed.isChecked(),spinner.getSelectedItemPosition()==0?"":spinner.getSelectedItem().toString(),cap.isChecked());});
+  java.util.ArrayList<String> cats=new java.util.ArrayList<>();cats.add("");cats.addAll(categories);java.util.ArrayList<String> labels=new java.util.ArrayList<>();labels.add("Tous les favoris");for(String raw:categories)labels.add(categoryLabel(raw));
+  Spinner spinner=new Spinner(this);spinner.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,labels));spinner.setSelection(Math.max(0,cats.indexOf(category)));list.addView(spinner);
+  Button reset=new Button(this);reset.setText("Réinitialiser les filtres");list.addView(reset);
+  list.addView(label("Filtres instantanés · prix du dernier relevé, estimations non vérifiées.",12,muted));
+  LinearLayout results=new LinearLayout(this);results.setOrientation(LinearLayout.VERTICAL);list.addView(results);
+  AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Mes recommandations").setView(sc).setPositiveButton("Fermer",null).create();
+  final String[] previousState={null};
+  Runnable refresh=()->{
+   String chosen=selectedCategory(cats,spinner);String state=chosen+"|"+passed.isChecked()+"|"+cap.isChecked();if(state.equals(previousState[0]))return;boolean first=previousState[0]==null;previousState[0]=state;
+   results.removeAllViews();int buy=0,watch=0,pass=0;java.util.ArrayList<org.json.JSONObject> filtered=new java.util.ArrayList<>();
+   for(int j=0;j<rows.length();j++){org.json.JSONObject a=rows.optJSONObject(j);if(a==null||!inCategory(a,chosen))continue;int rank=MarketWorkflow.decisionRank(a);if(cap.isChecked()&&a.optBoolean("above_max_buy"))continue;if(rank==0)buy++;else if(rank==1)watch++;else pass++;if(rank==2&&!passed.isChecked())continue;filtered.add(a);}
+   count.setText("ACHETER "+buy+" · SURVEILLER "+watch+" · PASSER "+pass+(passed.isChecked()?"":" (masquées)"));
+   dialog.setTitle("Mes recommandations · "+filtered.size());
   int previous=-1;
   for(org.json.JSONObject a:filtered){
     int rank=MarketWorkflow.decisionRank(a);int color=rank==0?0xff15803d:rank==1?0xffb45309:muted;String decision=rank==0?"ACHETER":rank==1?"SURVEILLER":"PASSER";
-    if(rank!=previous){list.addView(label(decision,16,color));previous=rank;}
+    if(rank!=previous){results.addView(label(decision,16,color));previous=rank;}
     org.json.JSONObject rec=a.optJSONObject("recommendation");if(rec==null)continue;
     LinearLayout item=new LinearLayout(this);item.setOrientation(LinearLayout.VERTICAL);item.setPadding(dp(12),dp(12),dp(12),dp(12));item.setBackground(shape(card,14));
     TextView t=label(a.optString("title","ID "+a.optString("id")),16,fg);t.setTypeface(null,Typeface.BOLD);item.addView(t);item.addView(label("ID "+a.optString("id"),12,muted));
@@ -80,10 +103,17 @@ public class MainActivity extends Activity {
     double margin=MarketWorkflow.marginRank(a);if(Double.isFinite(margin))item.addView(label((a.has("adjusted_margin_chf")?"Marge actualisée (coûts constants) : ":"Marge importée (prix initial) : ")+String.format(java.util.Locale.FRANCE,"%+.2f CHF",margin),15,margin>=0?0xff15803d:0xffb91c1c));
     if(a.optBoolean("above_max_buy"))item.addView(label("Prix relevé au-dessus du plafond",14,0xffb91c1c));
     long seen=a.optLong("comparison_price_seen_ms",a.optLong("observed_at_ms"));item.addView(label(a.optString("bid_count_raw")+" · "+a.optString("end_status")+"\n"+a.optString("delivery")+(seen>0?"\nRelevé : "+new java.text.SimpleDateFormat("dd.MM HH:mm",java.util.Locale.FRANCE).format(new java.util.Date(seen)):""),12,muted));
-    LinearLayout bar=new LinearLayout(this);Button open=new Button(this),detail=new Button(this);open.setText("Ricardo");detail.setText("Détails");open.setOnClickListener(v->openForDetail(a));detail.setOnClickListener(v->{if(!readyMarket())return;int savedScroll=sc.getScrollY();dialog.dismiss();marketDetail("recommended",0,a,()->recommendationView(rows,showPassed,category,affordable,savedScroll),"‹ Retour aux recommandations");});bar.addView(open,new LinearLayout.LayoutParams(0,-2,1));bar.addView(detail,new LinearLayout.LayoutParams(0,-2,1));item.addView(bar);
-    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(8);list.addView(item,lp);
+    LinearLayout bar=new LinearLayout(this);Button open=new Button(this),detail=new Button(this);open.setText("Ricardo");detail.setText("Détails");open.setOnClickListener(v->openForDetail(a));detail.setOnClickListener(v->{if(!readyMarket())return;int savedScroll=sc.getScrollY();boolean savedPassed=passed.isChecked(),savedCap=cap.isChecked();String savedCat=selectedCategory(cats,spinner);dialog.dismiss();marketDetail("recommended",0,a,()->recommendationView(rows,savedPassed,savedCat,savedCap,savedScroll),"‹ Retour aux recommandations");});bar.addView(open,new LinearLayout.LayoutParams(0,-2,1));bar.addView(detail,new LinearLayout.LayoutParams(0,-2,1));item.addView(bar);
+    LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=dp(8);results.addView(item,lp);
   }
-  if(filtered.isEmpty())list.addView(label("Aucune opportunité correspondant aux filtres.",14,muted));dialog.show();if(scrollY>0)sc.post(()->sc.scrollTo(0,scrollY));
+   if(filtered.isEmpty())results.addView(label("Aucune opportunité correspondant aux filtres.",14,muted));
+   if(!first)sc.scrollTo(0,0);
+  };
+  dialog.show();refresh.run();
+  passed.setOnCheckedChangeListener((v,on)->refresh.run());cap.setOnCheckedChangeListener((v,on)->refresh.run());
+  spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> p){}public void onItemSelected(AdapterView<?> p,View v,int i,long id){refresh.run();}});
+  reset.setOnClickListener(v->{passed.setChecked(false);cap.setChecked(false);spinner.setSelection(0);refresh.run();});
+  if(scrollY>0)sc.post(()->sc.scrollTo(0,scrollY));
  }
  void renderMarketList(String scope,int page,org.json.JSONArray rows){
   int start=page*50,end=Math.min(start+50,rows.length());String[] items=new String[Math.max(0,end-start)];java.util.Set<String> watched=MarketReview.watched(this);
