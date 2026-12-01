@@ -210,6 +210,7 @@ final class MarketEngine {
   for(int i=0;i<rows.length();i++){
    JSONObject row=rows.getJSONObject(i);String group=researchGroup(row,refs);row.put("research_group",group);
    JSONObject rec=row.optJSONObject("recommendation");row.put("analysis_missing",missing(rec));
+   if(listingEvidence(rec))row.put("preferred_listing_url",rec.optJSONObject("analysis_evidence").optString("listing_url"));
    row.put("analysis_readiness",readiness(rec));
    JSONArray ids=groups.get(group);if(ids==null){ids=new JSONArray();groups.put(group,ids);}ids.put(row.getString("id"));
   }
