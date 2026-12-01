@@ -12,6 +12,7 @@ final class MarketWorkflow {
     private static SQLiteDatabase db(Context c){
         SQLiteDatabase d=MarketCollector.db(c);
         d.execSQL("CREATE TABLE IF NOT EXISTS recommendations(id TEXT PRIMARY KEY,payload TEXT NOT NULL)");
+        d.execSQL("CREATE TABLE IF NOT EXISTS recommendation_history(id TEXT NOT NULL, archived_at INTEGER NOT NULL, payload TEXT NOT NULL)");
         d.execSQL("CREATE TABLE IF NOT EXISTS detail_observations(id TEXT NOT NULL,seen INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(id,seen))");
         return d;
     }
@@ -20,6 +21,39 @@ final class MarketWorkflow {
         try(SQLiteDatabase d=db(c);Cursor r=d.rawQuery("SELECT payload,seen,favorite FROM cards WHERE id=? ORDER BY seen DESC",new String[]{id})){
             JSONObject fallback=null;while(r.moveToNext()){JSONObject a=new JSONObject(r.getString(0));a.put("observed_at_ms",r.getLong(1));a.put("favorite",r.getString(2));if(fallback==null)fallback=a;if(a.has("title"))return a;}if(fallback!=null)return fallback;}
         JSONObject scanned=detail(c,id);if(scanned==null)return null;JSONObject row=new JSONObject().put("id",id).put("title",scanned.optString("pdp_title_raw")).put("observed_at_ms",scanned.optLong("observed_at_ms")).put("favorite","Scan individuel");JSONObject fields=scanned.optJSONObject("fields");if(fields!=null)for(String key:new String[]{"auction_price_raw","buy_now_price_raw","bid_count_raw","end_status","delivery"})if(fields.has(key))row.put(key,fields.get(key));return row;
+    }
+    static final String PENDING="À ANALYSER";
+    static String levelName(int level){return level==2?"APPROFONDIE":level==1?"PRELIMINAIRE":"AUCUNE";}
+    static String levelLabel(int level){return level==2?"Approfondie":level==1?"Préliminaire":"Aucune";}
+    static int level(JSONObject rec){
+        if(rec==null)return 0;
+        String l=rec.optString("analysis_level").trim().toUpperCase(Locale.ROOT);
+        if(l.equals("APPROFONDIE"))return 2;if(l.equals("PRELIMINAIRE")||l.equals("PRÉLIMINAIRE"))return 1;if(l.equals("AUCUNE"))return 0;
+        // Legacy recommendations had no explicit evidence level: never infer a deep review.
+        return rec.optString("reason").trim().isEmpty()?0:1;
+    }
+    static String effectiveDecision(JSONObject rec){
+        if(rec==null||level(rec)==0)return PENDING;
+        String decision=rec.optString("decision");
+        if("PASSER".equals(decision)&&level(rec)<2)return PENDING;
+        return Arrays.asList("ACHETER","SURVEILLER","PASSER").contains(decision)?decision:PENDING;
+    }
+    static boolean needsAnalysis(JSONObject rec){return level(rec)<2||PENDING.equals(effectiveDecision(rec));}
+    static void attachAnalysis(JSONObject row,JSONObject rec)throws JSONException{
+        row.put("analysis_level",levelName(level(rec)));row.put("analysis_decision",effectiveDecision(rec));row.put("analysis_pending",needsAnalysis(rec));
+        if(rec!=null){row.put("recommendation",rec);row.put("legacy_analysis",!rec.has("analysis_level"));}
+    }
+    static boolean hasText(JSONObject a,String key){return a!=null&&a.has(key)&&!a.isNull(key)&&!a.optString(key).trim().isEmpty();}
+    static boolean httpsSource(String url){try{android.net.Uri u=android.net.Uri.parse(url);return "https".equalsIgnoreCase(u.getScheme())&&u.getHost()!=null&&u.getUserInfo()==null;}catch(Exception e){return false;}}
+    static boolean deepEvidence(JSONObject rec){
+        JSONObject ev=rec.optJSONObject("analysis_evidence");
+        if(ev==null||!hasText(ev,"findings")||!hasText(rec,"reason")||!rec.optString("id").equals(idFromUrl(ev.optString("listing_url")))||!ev.optString("checked_date").matches("[0-9]{4}-[0-9]{2}-[0-9]{2}"))return false;
+        if("PASSER".equals(rec.optString("decision"))&&hasText(ev,"disqualifying_fact"))return true;
+        double price=rec.optDouble("reference_price_chf",Double.NaN);String mode=rec.optString("reference_price_mode");
+        if(!Double.isFinite(price)||price<0||!(mode.equals("auction")||mode.equals("buy_now"))||!rec.optString("id").equals(idFromUrl(rec.optString("reference_price_source_url")))||!rec.optString("reference_price_checked_date").matches("[0-9]{4}-[0-9]{2}-[0-9]{2}"))return false;
+        JSONArray comps=rec.optJSONArray("comparables");boolean comparable=false;
+        if(comps!=null)for(int i=0;i<comps.length();i++){JSONObject x=comps.optJSONObject(i);if(x==null)continue;String status=x.optString("status"),quality=x.optString("comparability");if(httpsSource(x.optString("url"))&&Double.isFinite(x.optDouble("price_chf",Double.NaN))&&x.optDouble("price_chf",-1)>=0&&Arrays.asList("vendu","invendu","en vente").contains(status)&&Arrays.asList("exact","proche").contains(quality)&&hasText(x,"model")&&(!rec.optString("id").equals(idFromUrl(x.optString("url")))))comparable=true;}
+        return comparable&&Double.isFinite(rec.optDouble("resale_chf",Double.NaN))&&Double.isFinite(rec.optDouble("net_margin_chf",Double.NaN))&&Double.isFinite(rec.optDouble("max_buy_chf",Double.NaN));
     }
     static JSONArray validate(Context c,String raw)throws Exception{
         if(raw.length()>1000000)throw new IOException("Import supérieur à 1 Mo");
@@ -32,9 +66,9 @@ final class MarketWorkflow {
             for(int i=0;i<rows.length();i++){
                 JSONObject r=rows.getJSONObject(i);String id=r.optString("id"),decision=r.optString("decision").trim().toUpperCase(Locale.ROOT);
                 if(!id.matches("[0-9]{6,15}")||!ids.add(id))throw new IOException("ID invalide ou répété : "+id);
-                if(!Arrays.asList("ACHETER","SURVEILLER","PASSER").contains(decision))throw new IOException("Décision invalide : "+id);
+                if(!Arrays.asList("ACHETER","SURVEILLER","PASSER",PENDING,"A ANALYSER").contains(decision))throw new IOException("Décision invalide : "+id);
                 try(Cursor q=d.rawQuery("SELECT 1 FROM cards WHERE id=? UNION SELECT 1 FROM detail_observations WHERE id=? LIMIT 1",new String[]{id,id})){if(!q.moveToFirst())throw new IOException("ID absent de l’historique : "+id);}
-                JSONObject a=new JSONObject();a.put("id",id);a.put("decision",decision);a.put("source","chatgpt_import_non_verifie");
+                JSONObject a=new JSONObject();a.put("id",id);a.put("decision","A ANALYSER".equals(decision)?PENDING:decision);a.put("source","chatgpt_import_non_verifie");
                 for(String field:new String[]{"max_buy_chf","resale_chf","net_margin_chf","repair_chf","repair_minutes","commission_chf","transport_chf","other_cost_chf","reference_price_chf"}){
                     if(!r.has(field)||r.isNull(field))continue;double value=r.getDouble(field);
                     if(!Double.isFinite(value)||Math.abs(value)>10000000||(!field.equals("net_margin_chf")&&value<0))throw new IOException("Valeur invalide : "+field+" / "+id);
@@ -42,26 +76,66 @@ final class MarketWorkflow {
                 }
                 String reason=r.optString("reason","");if(reason.length()>4000)throw new IOException("Commentaire trop long");a.put("reason",reason);
                 for(String key:new String[]{"brand","model","condition_report","confidence","reference_price_mode","reference_price_source_url","reference_price_checked_date"})if(r.has(key)&&!r.isNull(key))a.put(key,r.optString(key).substring(0,Math.min(1000,r.optString(key).length())));
-                for(String key:new String[]{"checks","comparables","seasonality"})if(r.has(key)&&!r.isNull(key)){
+                for(String key:new String[]{"checks","comparables","seasonality","analysis_evidence"})if(r.has(key)&&!r.isNull(key)){
                     Object v=r.get(key);if(v.toString().length()>16000)throw new IOException("Section trop longue : "+key);
-                    if((key.equals("seasonality")&&v instanceof JSONObject)||(!key.equals("seasonality")&&v instanceof JSONArray))a.put(key,v);
+                    if(((key.equals("seasonality")||key.equals("analysis_evidence"))&&v instanceof JSONObject)||((key.equals("checks")||key.equals("comparables"))&&v instanceof JSONArray))a.put(key,v);
                 }
+                String declared=r.optString("analysis_level","").trim().toUpperCase(Locale.ROOT);
+                if(!declared.isEmpty()&&!Arrays.asList("AUCUNE","PRELIMINAIRE","PRÉLIMINAIRE","APPROFONDIE").contains(declared))throw new IOException("Niveau d’analyse invalide : "+id);
+                int quality=declared.equals("APPROFONDIE")?2:declared.equals("AUCUNE")?0:reason.trim().isEmpty()?0:1;
+                if(quality==2&&(!deepEvidence(a)||PENDING.equals(a.optString("decision")))){quality=reason.trim().isEmpty()?0:1;a.put("analysis_downgrade_reason","Justification approfondie ou preuves structurées insuffisantes");}
+                if(quality==0||("PASSER".equals(a.optString("decision"))&&quality<2)){a.put("requested_decision",a.optString("decision"));a.put("decision",PENDING);}
+                a.put("analysis_level",levelName(quality));
                 valid.put(a);
             }
         }return valid;
     }
-    static void save(Context c,JSONArray rows)throws Exception{
+    static int save(Context c,JSONArray rows)throws Exception{
+        int saved=0;
         try(SQLiteDatabase d=db(c)){d.beginTransaction();try{
-            for(int i=0;i<rows.length();i++){JSONObject a=rows.getJSONObject(i);a.put("imported_at_ms",System.currentTimeMillis());ContentValues v=new ContentValues();v.put("id",a.getString("id"));v.put("payload",a.toString());if(d.insertWithOnConflict("recommendations",null,v,SQLiteDatabase.CONFLICT_REPLACE)<0)throw new IOException("Import SQLite");}
+            for(int i=0;i<rows.length();i++){
+                JSONObject a=rows.getJSONObject(i);String id=a.getString("id");String old=null;
+                try(Cursor q=d.rawQuery("SELECT payload FROM recommendations WHERE id=?",new String[]{id})){if(q.moveToFirst())old=q.getString(0);}
+                if(old!=null){
+                    JSONObject previous=new JSONObject(old);
+                    if(level(previous)>level(a))continue;
+                    // Preserve legacy or prior decisions and evidence when an equal/higher level supersedes them.
+                    ContentValues archive=new ContentValues();archive.put("id",id);archive.put("archived_at",System.currentTimeMillis());archive.put("payload",old);
+                    if(d.insert("recommendation_history",null,archive)<0)throw new IOException("Archivage recommandation");
+                }
+                a.put("imported_at_ms",System.currentTimeMillis());ContentValues v=new ContentValues();v.put("id",id);v.put("payload",a.toString());
+                if(d.insertWithOnConflict("recommendations",null,v,SQLiteDatabase.CONFLICT_REPLACE)<0)throw new IOException("Import SQLite");saved++;
+            }
             d.setTransactionSuccessful();
-        }finally{d.endTransaction();}}
+        }finally{d.endTransaction();}}return saved;
+    }
+    static final class AnalysisProgress{
+        int total,none,preliminary,deep,buy,watch,pass,pendingDecision;
+        String summary(){return deep+"/"+total+" analyses approfondies ("+(total==0?"0":String.format(Locale.FRANCE,"%.1f",100.0*deep/total))+" %)\n"+preliminary+" préliminaires · "+none+" sans analyse · "+(total-deep)+" à approfondir";}
+    }
+    // Unique ID union over retained history, scans and imported recommendations; no historical row is deleted.
+    static LinkedHashMap<String,JSONObject> analysisIndex(Context c)throws Exception{
+        MarketCollector.drain();LinkedHashMap<String,JSONObject> rows=new LinkedHashMap<>();
+        try(SQLiteDatabase d=db(c);Cursor q=d.rawQuery("SELECT ids.id,r.payload FROM (SELECT id FROM cards UNION SELECT id FROM detail_observations UNION SELECT id FROM recommendations) ids LEFT JOIN recommendations r ON r.id=ids.id ORDER BY ids.id",null)){
+            while(q.moveToNext())rows.put(q.getString(0),q.isNull(1)?null:new JSONObject(q.getString(1)));
+        }return rows;
+    }
+    static AnalysisProgress analysisProgress(Context c)throws Exception{
+        AnalysisProgress p=new AnalysisProgress();for(JSONObject rec:analysisIndex(c).values()){p.total++;int l=level(rec);if(l==2)p.deep++;else if(l==1)p.preliminary++;else p.none++;String dec=effectiveDecision(rec);if(dec.equals("ACHETER"))p.buy++;else if(dec.equals("SURVEILLER"))p.watch++;else if(dec.equals("PASSER"))p.pass++;else p.pendingDecision++;}return p;
+    }
+    static JSONArray pendingRows(Context c,String filter,int limit)throws Exception{
+        LinkedHashMap<String,JSONObject> index=analysisIndex(c);List<String> ids=new ArrayList<>();
+        for(String id:index.keySet()){JSONObject rec=index.get(id);if(needsAnalysis(rec)&&("all".equals(filter)||("none".equals(filter)&&level(rec)==0)||("preliminary".equals(filter)&&level(rec)==1)))ids.add(id);}
+        // Stable order by numeric ID, oldest identifiers first. No export marks an ID as analysed.
+        ids.sort((a,b)->Long.compare(Long.parseLong(a),Long.parseLong(b)));
+        JSONArray out=new JSONArray();for(String id:ids){if(limit>0&&out.length()>=limit)break;JSONObject row=known(c,id);if(row==null)row=new JSONObject().put("id",id);attachAnalysis(row,index.get(id));row.put("ricardo_url_candidate",MarketReview.link(id));out.put(row);}return out;
     }
     static JSONObject recommendation(Context c,String id)throws Exception{
         try(SQLiteDatabase d=db(c);Cursor r=d.rawQuery("SELECT payload FROM recommendations WHERE id=?",new String[]{id})){return r.moveToFirst()?new JSONObject(r.getString(0)):null;}
     }
     static int decisionRank(JSONObject row){
-        JSONObject rec=row.optJSONObject("recommendation");String d=rec==null?"":rec.optString("decision");
-        return "ACHETER".equals(d)?0:"SURVEILLER".equals(d)?1:2;
+        JSONObject rec=row.optJSONObject("recommendation");String d=effectiveDecision(rec);
+        return "ACHETER".equals(d)?0:"SURVEILLER".equals(d)?1:"PASSER".equals(d)?3:2;
     }
     static double price(String raw){
         try{String s=raw.trim().replace("CHF","").replace("'","").replace("’","").replace(" ","").replace("\u00a0","");
@@ -93,7 +167,7 @@ final class MarketWorkflow {
             double auction=price(row.optString("auction_price_raw")),buy=price(row.optString("buy_now_price_raw"));
             if(Double.isFinite(max)&&(Double.isFinite(auction)||Double.isFinite(buy)))row.put("above_max_buy",(!Double.isFinite(auction)||auction>max)&&(!Double.isFinite(buy)||buy>max));
         }
-        row.put("recommendation",rec);
+        attachAnalysis(row,rec);
     }
     static double marginRank(JSONObject row){
         JSONObject rec=row.optJSONObject("recommendation");
@@ -181,7 +255,7 @@ final class MarketWorkflow {
         JSONArray a=new JSONArray();try(SQLiteDatabase d=db(c);Cursor r=d.rawQuery("SELECT payload FROM detail_observations WHERE id=? ORDER BY seen DESC",new String[]{id})){while(r.moveToNext())a.put(new JSONObject(r.getString(0)));}return a;
     }
     static void enrich(Context c,JSONArray rows)throws Exception{
-        for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);String id=row.optString("id");JSONObject rec=recommendation(c,id),d=detail(c,id);if(rec!=null)row.put("recommendation",rec);if(d!=null)row.put("detail_observation",d);}
+        for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);String id=row.optString("id");JSONObject rec=recommendation(c,id),d=detail(c,id);attachAnalysis(row,rec);if(d!=null)row.put("detail_observation",d);}
     }
     static String importText(InputStream in)throws IOException{
         ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>1000000)throw new IOException("Import supérieur à 1 Mo");out.write(buf,0,n);}return out.toString("UTF-8");
