@@ -68,7 +68,7 @@ final class MarketReview {
         JSONArray result=new JSONArray();for(int i=0;i<rows.length();i++){JSONObject a=rows.getJSONObject(i);if(MarketCollector.incomplete(a))result.put(a);}return result;
     }
     static JSONObject document(Snapshot s,String scope)throws JSONException{
-        JSONObject out=new JSONObject();out.put("schema",1);out.put("app_version","7.0");out.put("session_started_ms",s.session);out.put("scope",scope);
+        JSONObject out=new JSONObject();out.put("schema",1);out.put("app_version","7.1");out.put("session_started_ms",s.session);out.put("scope",scope);
         out.put("note","Prix affichés en CHF, non prix de vente final. Comparaison du même type de prix avec la dernière observation comparable antérieure. Nouveautés = ID jamais vus localement. URL candidate dérivée de l'ID, non vérifiée. Une absence ne prouve pas une vente. Couverture non exhaustive. partial = titre ou prix absent; missing_fields précise les données manquantes.");
         out.put("incomplete_count",incompleteRows(s.all).length());out.put("latest_count",s.all.length());out.put("historical_unique_count",s.totalHistory);out.put("new_count",s.fresh.length());out.put("changed_count",s.changes.length());out.put("decreased_count",s.down);out.put("increased_count",s.up);
         if("incomplete".equals(scope))out.put("articles",incompleteRows(s.all));
@@ -79,7 +79,14 @@ final class MarketReview {
         return out;
     }
     static void export(Context c,OutputStream out,String scope)throws Exception{
-        Snapshot s=read(c);JSONObject doc=document(s,scope);
+        if(scope.startsWith("pending:")){
+            String[] parts=scope.split(":");if(parts.length!=3||!Arrays.asList("all","none","preliminary").contains(parts[1])||!Arrays.asList("10","20","50").contains(parts[2]))throw new IOException("Lot d’analyse invalide");
+            int limit=Integer.parseInt(parts[2]);JSONArray rows=MarketWorkflow.pendingRows(c,parts[1],limit);if(rows.length()==0)throw new IOException("Aucune annonce à analyser pour ce filtre");
+            MarketWorkflow.enrich(c,rows);JSONObject doc=new JSONObject();doc.put("schema",2);doc.put("app_version","7.1");doc.put("scope",scope);doc.put("batch_limit",limit);doc.put("batch_count",rows.length());doc.put("articles",rows);
+            doc.put("note","Lot d’ID uniques de l’historique local, sans analyse approfondie validée. Un export ne change aucun niveau. Les recommandations anciennes sont conservées et leur niveau est prudent. Ne pas confondre prix observé et vente. Ne pas classer PASSER sans preuve suffisante.");
+            out.write(doc.toString(2).getBytes(StandardCharsets.UTF_8));out.flush();return;
+        }
+        Snapshot s=read(c);JSONObject doc=document(s,scope);doc.put("schema",2);
         if("recommended".equals(scope)){JSONArray all=MarketWorkflow.recommended(c),retained=new JSONArray();for(int i=0;i<all.length();i++){JSONObject a=all.getJSONObject(i);if(MarketWorkflow.decisionRank(a)<2)retained.put(a);}doc.remove("changed_articles");doc.put("articles",retained);}
         else if("watch".equals(scope)){doc.remove("changed_articles");doc.put("articles",watchRows(c));}
         else if("scanned".equals(scope)){doc.remove("changed_articles");doc.put("articles",MarketWorkflow.scanned(c));}
