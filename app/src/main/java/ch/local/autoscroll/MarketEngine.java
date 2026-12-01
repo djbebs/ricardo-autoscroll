@@ -13,15 +13,15 @@ final class MarketEngine {
  static double round(double n){return Math.round(n*100.0)/100.0;}
  static boolean number(JSONObject a,String k){return Double.isFinite(a.optDouble(k,Double.NaN));}
  // Calculate only when every input is present. Legacy imports keep their original economics.
- static void calculate(JSONObject a,double target)throws JSONException{
-  if(!Double.isFinite(target)||target<0||target>10000000)return;
-  for(String k:new String[]{"reference_price_chf","resale_chf","commission_chf","transport_chf","repair_chf","other_cost_chf"})if(!number(a,k)||a.optDouble(k)<0)return;
+ static boolean calculate(JSONObject a,double target)throws JSONException{
+  if(!Double.isFinite(target)||target<0||target>10000000)return false;
+  for(String k:new String[]{"reference_price_chf","resale_chf","commission_chf","transport_chf","repair_chf","other_cost_chf"})if(!number(a,k)||a.optDouble(k)<0)return false;
   double base=a.getDouble("reference_price_chf"),resale=a.getDouble("resale_chf");
   double costs=a.getDouble("commission_chf")+a.getDouble("transport_chf")+a.getDouble("repair_chf")+a.getDouble("other_cost_chf");
   double available=resale-costs;
   a.put("net_margin_chf",round(available-base));a.put("max_buy_chf",Math.max(0,Math.floor((available-target)*100+1e-7)/100));
   a.put("target_margin_chf",target);a.put("economics_local",true);
-  a.put("target_reachable_at_zero",available>=target);
+  a.put("target_reachable_at_zero",available>=target);return true;
  }
  static boolean oldCopy(JSONObject a){return "REUSED".equals(a.optString("analysis_origin"))||a.optString("analysis_origin").startsWith("import antérieur non revérifié");}
  static boolean sameValue(Object x,Object y)throws JSONException{
@@ -128,7 +128,7 @@ final class MarketEngine {
   Map<String,JSONObject> all=library(c);LinkedHashMap<String,JSONObject> chosen=new LinkedHashMap<>();
   for(int i=0;i<tasks.length()&&chosen.size()<100;i++){
    JSONObject row=tasks.getJSONObject(i),prior=row.optJSONObject("recommendation");
-   String title=" "+norm(row.optString("title",row.optString("title_raw")))+" ",brand=prior==null?"":norm(prior.optString("brand")),model=prior==null?"":norm(prior.optString("model"));
+   String title=" "+norm(row.optString("title",row.optString("title_raw","")))+" ",brand=prior==null?"":norm(prior.optString("brand")),model=prior==null?"":norm(prior.optString("model"));
    ArrayList<Map.Entry<String,JSONObject>> candidates=new ArrayList<>();
    for(Map.Entry<String,JSONObject> e:all.entrySet()){
     JSONObject v=e.getValue();String b=norm(v.optString("brand"));if(b.length()<2||!(b.equals(brand)||title.contains(" "+b+" ")))continue;
