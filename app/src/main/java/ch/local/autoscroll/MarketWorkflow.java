@@ -56,7 +56,8 @@ final class MarketWorkflow {
         return comparable&&Double.isFinite(rec.optDouble("resale_chf",Double.NaN))&&Double.isFinite(rec.optDouble("net_margin_chf",Double.NaN))&&Double.isFinite(rec.optDouble("max_buy_chf",Double.NaN));
     }
     static final int MAX_IMPORT_BYTES=10*1024*1024, MAX_IMPORT_ROWS=5000;
-    static JSONArray validate(Context c,String raw)throws Exception{
+    static final class ValidatedBatch{final JSONArray rows;final String batch;ValidatedBatch(JSONArray rows,String batch){this.rows=rows;this.batch=batch;}}
+    static ValidatedBatch validate(Context c,String raw)throws Exception{
         if(raw.length()>MAX_IMPORT_BYTES||raw.getBytes(StandardCharsets.UTF_8).length>MAX_IMPORT_BYTES)throw new IOException("Import supérieur à 10 Mio : fractionnez le JSON");
         String text=raw.trim();if(text.startsWith("\uFEFF"))text=text.substring(1).trim();
         if(text.startsWith("```")){int first=text.indexOf('\n'),last=text.lastIndexOf("```");if(first>=0&&last>first)text=text.substring(first+1,last).trim();}
@@ -86,19 +87,26 @@ final class MarketWorkflow {
                 String declared=r.optString("analysis_level","").trim().toUpperCase(Locale.ROOT);
                 if(!declared.isEmpty()&&!Arrays.asList("AUCUNE","PRELIMINAIRE","PRÉLIMINAIRE","APPROFONDIE").contains(declared))throw new IOException("Niveau d’analyse invalide : "+id);
                 int quality=declared.equals("APPROFONDIE")?2:declared.equals("AUCUNE")?0:reason.trim().isEmpty()?0:1;
-                if(!batch.isEmpty()||r.optBoolean("economics_local",false)){MarketEngine.calculate(a,target);}
+                if(!batch.isEmpty()){
+                    // Protocol 3 ignores externally calculated values; a legacy file keeps them.
+                    a.remove("net_margin_chf");a.remove("max_buy_chf");
+                    if(MarketEngine.calculate(a,target)&&"ACHETER".equals(a.optString("decision"))&&("auction".equals(a.optString("reference_price_mode"))||a.optDouble("net_margin_chf")<target)){
+                        a.put("requested_decision","ACHETER");a.put("decision","SURVEILLER");a.put("reason",a.optString("reason")+" | Décision ajustée localement : enchère ou marge sous objectif.");
+                    }
+                }
                 if(quality==2&&(!deepEvidence(a)||PENDING.equals(a.optString("decision")))){quality=reason.trim().isEmpty()?0:1;a.put("analysis_downgrade_reason","Justification approfondie ou preuves structurées insuffisantes");}
                 if(quality==0||("PASSER".equals(a.optString("decision"))&&quality<2)){a.put("requested_decision",a.optString("decision"));a.put("decision",PENDING);}
                 a.put("analysis_level",levelName(quality));
                 valid.put(a);
             }
-        }return valid;
+        }return new ValidatedBatch(valid,batch);
     }
-    static MarketEngine.Stats importRows(Context c,JSONArray rows,boolean commit)throws Exception{
+    static MarketEngine.Stats importRows(Context c,ValidatedBatch input,boolean commit)throws Exception{
+        JSONArray rows=input.rows;
         MarketEngine.Stats stats=new MarketEngine.Stats();
         try(SQLiteDatabase d=db(c)){
             MarketEngine.tables(d);if(commit)d.beginTransaction();try{
-            String batch=rows.length()==0?"":rows.getJSONObject(0).optString("batch_id","");
+            String batch=input.batch;
             stats.batch=MarketEngine.batchReference(d,batch);
             for(int i=0;i<rows.length();i++){
                 JSONObject a=rows.getJSONObject(i);String id=a.getString("id"),old=null;
@@ -114,7 +122,6 @@ final class MarketWorkflow {
             }finally{if(commit)d.endTransaction();}
         }return stats;
     }
-    static int save(Context c,JSONArray rows)throws Exception{return importRows(c,rows,true).saved;}
     static final class AnalysisProgress{
         int total,none,preliminary,deep,buy,watch,pass,pendingDecision;
         String summary(){return deep+"/"+total+" analyses approfondies ("+(total==0?"0":String.format(Locale.FRANCE,"%.1f",100.0*deep/total))+" %)\n"+preliminary+" préliminaires · "+none+" sans analyse · "+(total-deep)+" restant à traiter";}
