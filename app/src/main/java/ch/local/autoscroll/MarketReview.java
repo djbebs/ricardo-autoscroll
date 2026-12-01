@@ -68,7 +68,7 @@ final class MarketReview {
         JSONArray result=new JSONArray();for(int i=0;i<rows.length();i++){JSONObject a=rows.getJSONObject(i);if(MarketCollector.incomplete(a))result.put(a);}return result;
     }
     static JSONObject document(Snapshot s,String scope)throws JSONException{
-        JSONObject out=new JSONObject();out.put("schema",1);out.put("app_version","7.5");out.put("session_started_ms",s.session);out.put("scope",scope);
+        JSONObject out=new JSONObject();out.put("schema",1);out.put("app_version","7.6");out.put("session_started_ms",s.session);out.put("scope",scope);
         out.put("note","Prix affichés en CHF, non prix de vente final. Comparaison du même type de prix avec la dernière observation comparable antérieure. Nouveautés = ID jamais vus localement. URL candidate dérivée de l'ID, non vérifiée. Une absence ne prouve pas une vente. Couverture non exhaustive. partial = titre ou prix absent; missing_fields précise les données manquantes.");
         out.put("incomplete_count",incompleteRows(s.all).length());out.put("latest_count",s.all.length());out.put("historical_unique_count",s.totalHistory);out.put("new_count",s.fresh.length());out.put("changed_count",s.changes.length());out.put("decreased_count",s.down);out.put("increased_count",s.up);
         if("incomplete".equals(scope))out.put("articles",incompleteRows(s.all));
@@ -78,14 +78,14 @@ final class MarketReview {
         else{out.put("articles",s.all);out.put("changed_articles",s.changes);}
         return out;
     }
-    static java.util.Set<String> export(Context c,OutputStream out,String scope)throws Exception{return export(c,out,scope,System.currentTimeMillis(),"");}
+    static java.util.Set<String> export(Context c,OutputStream out,String scope)throws Exception{return export(c,out,scope,System.currentTimeMillis(),UUID.randomUUID().toString().substring(0,6).toUpperCase(Locale.ROOT));}
     static java.util.Set<String> export(Context c,OutputStream out,String scope,long exportedAt,String ref)throws Exception{
         if(scope.startsWith("pending:")){
             String[] parts=scope.split(":");if(parts.length!=3||!Arrays.asList("all","none","preliminary").contains(parts[1])||!parts[2].matches("(?:0|[1-9][0-9]{0,9})"))throw new IOException("Lot d’analyse invalide");
             int limit;try{limit=Integer.parseInt(parts[2]);}catch(NumberFormatException e){throw new IOException("Taille de lot invalide");}JSONArray rows=MarketWorkflow.pendingRows(c,parts[1],limit);if(rows.length()==0)throw new IOException("Aucune annonce à analyser pour ce filtre");
-            MarketWorkflow.enrich(c,rows);JSONObject doc=new JSONObject();doc.put("schema",2);doc.put("app_version","7.5");doc.put("scope",scope);doc.put("batch_limit",limit==0?JSONObject.NULL:Integer.valueOf(limit));doc.put("batch_count",rows.length());doc.put("articles",rows);
+            MarketWorkflow.enrich(c,rows);JSONObject doc=new JSONObject();doc.put("schema",2);doc.put("app_version","7.6");doc.put("scope",scope);doc.put("batch_limit",limit==0?JSONObject.NULL:Integer.valueOf(limit));doc.put("batch_count",rows.length());doc.put("articles",rows);
             doc.put("note","Lot d’ID uniques de l’historique local, sans analyse approfondie validée. Un export ne change aucun niveau. Les recommandations anciennes sont conservées et leur niveau est prudent. Ne pas confondre prix observé et vente. Ne pas classer PASSER sans preuve suffisante.");
-            doc.put("exported_at_ms",exportedAt);if(!ref.isEmpty()){doc.put("export_reference",ref);doc.put("suggested_chat_title",MarketTimeline.analysisTitle(exportedAt,ref));}out.write(doc.toString(2).getBytes(StandardCharsets.UTF_8));out.flush();return MarketTimeline.ids(doc);
+            doc.put("exported_at_ms",exportedAt);if(!ref.isEmpty()){doc.put("export_reference",ref);doc.put("suggested_chat_title",MarketTimeline.analysisTitle(exportedAt,ref));}Set<String> ids=MarketEngine.compact(c,doc,scope,exportedAt,ref);out.write(doc.toString().getBytes(StandardCharsets.UTF_8));out.flush();return ids;
         }
         Snapshot s=read(c);JSONObject doc=document(s,scope);doc.put("schema",2);
         if("recommended".equals(scope)){JSONArray all=MarketWorkflow.recommended(c),retained=new JSONArray();for(int i=0;i<all.length();i++){JSONObject a=all.getJSONObject(i);if(MarketWorkflow.decisionRank(a)<2)retained.put(a);}doc.remove("changed_articles");doc.put("articles",retained);}
@@ -95,7 +95,7 @@ final class MarketReview {
         else if(scope.startsWith("scan:")){JSONObject a=MarketWorkflow.known(c,scope.substring(5));if(a==null)throw new IOException("Annonce inconnue");doc.remove("changed_articles");doc.put("articles",new JSONArray().put(a));}
         for(String key:new String[]{"articles","new_articles","changed_articles"}){JSONArray rows=doc.optJSONArray(key);if(rows!=null)MarketWorkflow.enrich(c,rows);}
         doc.put("detail_note","Fiches : identité candidate confirmée par utilisateur, champs visibles uniquement. État et description automatiques si exposés, notes manuelles distinctes. Comparables et recommandations importés non vérifiés.");
-        doc.put("exported_at_ms",exportedAt);if(!ref.isEmpty()){doc.put("export_reference",ref);doc.put("suggested_chat_title",MarketTimeline.analysisTitle(exportedAt,ref));}out.write(doc.toString(2).getBytes(StandardCharsets.UTF_8));out.flush();return MarketTimeline.ids(doc);
+        doc.put("exported_at_ms",exportedAt);if(!ref.isEmpty()){doc.put("export_reference",ref);doc.put("suggested_chat_title",MarketTimeline.analysisTitle(exportedAt,ref));}Set<String> ids=MarketEngine.compact(c,doc,scope,exportedAt,ref);out.write(doc.toString().getBytes(StandardCharsets.UTF_8));out.flush();return ids;
     }
     static Set<String> watched(Context c){return new HashSet<>(c.getSharedPreferences("market_watch_v64",0).getStringSet("ids",Collections.emptySet()));}
     static boolean toggleWatch(Context c,String id){
