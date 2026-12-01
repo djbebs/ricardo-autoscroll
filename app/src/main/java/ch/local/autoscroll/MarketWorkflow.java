@@ -115,11 +115,24 @@ final class MarketWorkflow {
     static String armedId(Context c){return c.getSharedPreferences("detail_v65",0).getString("id","");}
     static String armedTitle(Context c){return c.getSharedPreferences("detail_v65",0).getString("title","");}
     static String normalized(String s){return s.trim().replaceAll("\\s+"," ").toLowerCase(Locale.ROOT);}
+    static String sharedUrl(String raw){
+        if(raw==null||raw.length()>100000)return "";
+        java.util.regex.Matcher m=java.util.regex.Pattern.compile("https://[^\\s<>\"\\u00a0]+",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(raw);
+        String found="",id="";
+        while(m.find()){String u=m.group().replaceAll("[),.;\\]]+$",""),candidate=idFromUrl(u);if(candidate.isEmpty())continue;if(!id.isEmpty()&&!id.equals(candidate))return "";found=u;id=candidate;}
+        return found;
+    }
     static String idFromUrl(String raw){
-        try{android.net.Uri u=android.net.Uri.parse(raw.trim());String host=u.getHost();if(host==null||!(host.equalsIgnoreCase("ricardo.ch")||host.equalsIgnoreCase("www.ricardo.ch")))return "";
-            String p=u.getPath();if(p==null||!p.matches("/(?:fr|de|it|en)/a/[^/]+/?"))return "";
+        try{android.net.Uri u=android.net.Uri.parse(raw.trim());String host=u.getHost();if(!"https".equalsIgnoreCase(u.getScheme())||u.getUserInfo()!=null||host==null||!(host.equalsIgnoreCase("ricardo.ch")||host.equalsIgnoreCase("www.ricardo.ch")))return "";
+            String p=u.getPath();if(p==null||!p.matches("/(?:(?:fr|de|it|en)/)?a/[^/]+/?"))return "";
             java.util.regex.Matcher m=java.util.regex.Pattern.compile("(?:/|-)([0-9]{6,15})/?$").matcher(p);return m.find()?m.group(1):"";
         }catch(Exception e){return "";}
+    }
+    static String resolveInput(String raw){if(raw==null)return "";String t=raw.trim();if(t.matches("[0-9]{6,15}"))return t;return idFromUrl(sharedUrl(t));}
+    static JSONObject linkDraft(Context c,String url)throws Exception{
+        String id=idFromUrl(url);if(id.isEmpty())throw new IOException("Lien Ricardo invalide");JSONObject known=known(c,id);
+        JSONObject row=new JSONObject().put("id",id).put("source_url",url).put("pdp_title_raw","").put("identity_method","shared_ricardo_link").put("fields",new JSONObject()).put("observed_at_ms",System.currentTimeMillis());
+        if(known!=null)row.put("local_title_candidate",known.optString("title"));return row;
     }
     static JSONObject parseDetail(Context c,JSONArray nodes)throws Exception{
         String title="";JSONObject fields=new JSONObject();Set<String> explicit=new HashSet<>();
