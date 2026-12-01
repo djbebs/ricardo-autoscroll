@@ -20,6 +20,8 @@ final class MarketTimeline {
   SimpleDateFormat f=new SimpleDateFormat("dd.MM.yyyy · HH'h'mm",Locale.FRANCE);
   f.setTimeZone(TimeZone.getTimeZone("Europe/Zurich"));return f.format(new Date(rounded));
  }
+ static String analysisTitle(long ms,String ref){return "Ricardo "+display(ms)+(ref==null||ref.isEmpty()?"":" · "+ref);}
+ static String filenameDate(long ms){long rounded=((ms+900000L)/1800000L)*1800000L;SimpleDateFormat f=new SimpleDateFormat("yyyyMMdd_HHmm",Locale.ROOT);f.setTimeZone(TimeZone.getTimeZone("Europe/Zurich"));return f.format(new Date(rounded));}
  static LinkedHashSet<String> ids(JSONObject doc){
   LinkedHashSet<String> out=new LinkedHashSet<>();
   for(String key:new String[]{"articles","new_articles","changed_articles"}){JSONArray a=doc.optJSONArray(key);if(a==null)continue;for(int i=0;i<a.length();i++){JSONObject row=a.optJSONObject(i);if(row!=null){String id=row.optString("id");if(id.matches("[0-9]{6,15}"))out.add(id);}}}return out;
@@ -33,6 +35,7 @@ final class MarketTimeline {
   }finally{d.endTransaction();}}catch(Exception e){android.util.Log.e("AutoScroll","Historique activité non enregistré",e);}
  }
  static void exported(Context c,String kind,String scope,Collection<String> ids){record(c,kind,ids.size()+" annonces · "+scopeLabel(scope),ids);}
+ static void exported(Context c,String kind,String scope,Collection<String> ids,String title){record(c,kind,ids.size()+" annonces · "+scopeLabel(scope)+"\n"+title,ids);}
  static String scopeLabel(String s){if(s.startsWith("pending:"))return "À analyser";if(s.startsWith("scan:"))return "Fiche individuelle";switch(s){case "opportunities":return "Opportunités et surveillance";case "recommended":return "Recommandations";case "watch":return "Surveillance";case "scanned":return "Scans";case "all":return "Dernière collecte";case "delta":return "Nouveautés et variations";case "new":return "Nouveautés";case "changes":return "Variations";case "incomplete":return "Annonces incomplètes";default:return s;}}
  static String kindLabel(String kind){switch(kind){case "collection":return "Collecte Ricardo terminée";case "prepared":return "Export ChatGPT préparé";case "chatgpt":return "Partage vers ChatGPT lancé";case "chooser":return "Menu de partage ouvert";case "file":return "Fichier JSON enregistré";case "import":return "Résultats importés";default:return kind;}}
  static long latest(Context c,String kind)throws Exception{try(SQLiteDatabase d=db(c);Cursor q=d.rawQuery("SELECT MAX(at_ms) FROM activity_events_v73 WHERE kind=?",new String[]{kind})){return q.moveToFirst()?q.getLong(0):0;}}
