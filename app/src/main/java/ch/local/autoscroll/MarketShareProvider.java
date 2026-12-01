@@ -32,7 +32,7 @@ public final class MarketShareProvider extends ContentProvider {
         File f;try{f=file(uri);}catch(FileNotFoundException e){return null;}
         String[] cols=projection==null?new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE}:projection;
         MatrixCursor cursor=new MatrixCursor(cols);Object[] data=new Object[cols.length];
-        for(int i=0;i<cols.length;i++){if(OpenableColumns.DISPLAY_NAME.equals(cols[i]))data[i]="Ricardo_Analyse_V6.9.json";else if(OpenableColumns.SIZE.equals(cols[i]))data[i]=f.length();}
+        for(int i=0;i<cols.length;i++){if(OpenableColumns.DISPLAY_NAME.equals(cols[i]))data[i]="Ricardo_Analyse_V7.0.json";else if(OpenableColumns.SIZE.equals(cols[i]))data[i]=f.length();}
         cursor.addRow(data);return cursor;
     }
     @Override public Uri insert(Uri u,ContentValues v){throw new UnsupportedOperationException();}
