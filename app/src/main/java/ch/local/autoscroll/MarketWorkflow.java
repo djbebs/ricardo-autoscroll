@@ -55,12 +55,13 @@ final class MarketWorkflow {
         if(comps!=null)for(int i=0;i<comps.length();i++){JSONObject x=comps.optJSONObject(i);if(x==null)continue;String status=x.optString("status"),quality=x.optString("comparability");if(httpsSource(x.optString("url"))&&Double.isFinite(x.optDouble("price_chf",Double.NaN))&&x.optDouble("price_chf",-1)>=0&&Arrays.asList("vendu","invendu","en vente").contains(status)&&Arrays.asList("exact","proche").contains(quality)&&hasText(x,"model")&&(!rec.optString("id").equals(idFromUrl(x.optString("url")))))comparable=true;}
         return comparable&&Double.isFinite(rec.optDouble("resale_chf",Double.NaN))&&Double.isFinite(rec.optDouble("net_margin_chf",Double.NaN))&&Double.isFinite(rec.optDouble("max_buy_chf",Double.NaN));
     }
+    static final int MAX_IMPORT_BYTES=10*1024*1024, MAX_IMPORT_ROWS=5000;
     static JSONArray validate(Context c,String raw)throws Exception{
-        if(raw.length()>1000000)throw new IOException("Import supérieur à 1 Mo");
+        if(raw.length()>MAX_IMPORT_BYTES||raw.getBytes(StandardCharsets.UTF_8).length>MAX_IMPORT_BYTES)throw new IOException("Import supérieur à 10 Mio : fractionnez le JSON");
         String text=raw.trim();if(text.startsWith("\uFEFF"))text=text.substring(1).trim();
         if(text.startsWith("```")){int first=text.indexOf('\n'),last=text.lastIndexOf("```");if(first>=0&&last>first)text=text.substring(first+1,last).trim();}
         JSONObject root=new JSONObject(text);JSONArray rows=root.getJSONArray("recommendations");
-        if(rows.length()==0||rows.length()>500)throw new IOException("1 à 500 recommandations requises");
+        if(rows.length()==0||rows.length()>MAX_IMPORT_ROWS)throw new IOException("1 à 5000 recommandations requises par fichier");
         JSONArray valid=new JSONArray();Set<String> ids=new HashSet<>();
         try(SQLiteDatabase d=db(c)){
             for(int i=0;i<rows.length();i++){
@@ -258,6 +259,6 @@ final class MarketWorkflow {
         for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);String id=row.optString("id");JSONObject rec=recommendation(c,id),d=detail(c,id);attachAnalysis(row,rec);if(d!=null)row.put("detail_observation",d);}
     }
     static String importText(InputStream in)throws IOException{
-        ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>1000000)throw new IOException("Import supérieur à 1 Mo");out.write(buf,0,n);}return out.toString("UTF-8");
+        ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>MAX_IMPORT_BYTES)throw new IOException("Import supérieur à 10 Mio : fractionnez le JSON");out.write(buf,0,n);}return out.toString("UTF-8");
     }
 }
