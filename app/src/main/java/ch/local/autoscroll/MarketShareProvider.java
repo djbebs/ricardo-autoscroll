@@ -9,14 +9,15 @@ import java.io.*;
 import java.util.*;
 
 public final class MarketShareProvider extends ContentProvider {
-    static Uri prepare(Context c,String scope)throws Exception{
+    static final class Prepared {final Uri uri;final Set<String> ids;Prepared(Uri uri,Set<String> ids){this.uri=uri;this.ids=ids;}}
+    static Prepared prepare(Context c,String scope)throws Exception{
         File dir=new File(c.getCacheDir(),"market_share");if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Cache indisponible");
         File[] existing=dir.listFiles();if(existing!=null)for(File f:existing)if(f.isFile()&&System.currentTimeMillis()-f.lastModified()>7L*24*3600*1000)f.delete();
         String name="Ricardo_"+UUID.randomUUID().toString()+".json";
         File f=new File(dir,name);
-        try(OutputStream out=new FileOutputStream(f)){MarketReview.export(c,out,scope);}
+        Set<String> ids;try(OutputStream out=new FileOutputStream(f)){ids=MarketReview.export(c,out,scope); }
         catch(Exception e){f.delete();throw e;}
-        return Uri.parse("content://"+c.getPackageName()+".marketshare/"+name);
+        MarketTimeline.exported(c,"prepared",scope,ids);return new Prepared(Uri.parse("content://"+c.getPackageName()+".marketshare/"+name),ids);
     }
     private File file(Uri uri)throws FileNotFoundException{
         if(!"content".equals(uri.getScheme())||!(getContext().getPackageName()+".marketshare").equals(uri.getAuthority())||uri.getPathSegments().size()!=1)throw new FileNotFoundException();
@@ -32,7 +33,7 @@ public final class MarketShareProvider extends ContentProvider {
         File f;try{f=file(uri);}catch(FileNotFoundException e){return null;}
         String[] cols=projection==null?new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE}:projection;
         MatrixCursor cursor=new MatrixCursor(cols);Object[] data=new Object[cols.length];
-        for(int i=0;i<cols.length;i++){if(OpenableColumns.DISPLAY_NAME.equals(cols[i]))data[i]="Ricardo_Analyse_V7.2.json";else if(OpenableColumns.SIZE.equals(cols[i]))data[i]=f.length();}
+        for(int i=0;i<cols.length;i++){if(OpenableColumns.DISPLAY_NAME.equals(cols[i]))data[i]="Ricardo_Analyse_V7.3.json";else if(OpenableColumns.SIZE.equals(cols[i]))data[i]=f.length();}
         cursor.addRow(data);return cursor;
     }
     @Override public Uri insert(Uri u,ContentValues v){throw new UnsupportedOperationException();}
