@@ -68,7 +68,7 @@ final class MarketReview {
         JSONArray result=new JSONArray();for(int i=0;i<rows.length();i++){JSONObject a=rows.getJSONObject(i);if(MarketCollector.incomplete(a))result.put(a);}return result;
     }
     static JSONObject document(Snapshot s,String scope)throws JSONException{
-        JSONObject out=new JSONObject();out.put("schema",1);out.put("app_version","6.9");out.put("session_started_ms",s.session);out.put("scope",scope);
+        JSONObject out=new JSONObject();out.put("schema",1);out.put("app_version","7.0");out.put("session_started_ms",s.session);out.put("scope",scope);
         out.put("note","Prix affichés en CHF, non prix de vente final. Comparaison du même type de prix avec la dernière observation comparable antérieure. Nouveautés = ID jamais vus localement. URL candidate dérivée de l'ID, non vérifiée. Une absence ne prouve pas une vente. Couverture non exhaustive. partial = titre ou prix absent; missing_fields précise les données manquantes.");
         out.put("incomplete_count",incompleteRows(s.all).length());out.put("latest_count",s.all.length());out.put("historical_unique_count",s.totalHistory);out.put("new_count",s.fresh.length());out.put("changed_count",s.changes.length());out.put("decreased_count",s.down);out.put("increased_count",s.up);
         if("incomplete".equals(scope))out.put("articles",incompleteRows(s.all));
