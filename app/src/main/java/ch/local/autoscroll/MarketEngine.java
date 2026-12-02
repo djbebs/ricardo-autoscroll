@@ -45,10 +45,10 @@ final class MarketEngine {
   return a.optJSONObject("analysis_evidence")!=null||number(a,"reference_price_chf")||MarketWorkflow.hasText(a,"condition_report")||MarketWorkflow.hasText(a,"model")||(a.optJSONArray("comparables")!=null&&a.optJSONArray("comparables").length()>0);
  }
  static final class Stats{
-  int taskCount=-1,batchUseful=-1,batchReturned=-1,batchDeep=-1;int received,saved,newDeep,updatedDeep,newPreliminary,updatedPreliminary,reused,untreated,protectedCount,unchanged,noEvidence;
+  int taskCount=-1,batchUseful=-1,batchReturned=-1,batchDeep=-1;int opportunities=0;double bestOpportunity=Double.NEGATIVE_INFINITY;int received,saved,newDeep,updatedDeep,newPreliminary,updatedPreliminary,reused,untreated,protectedCount,unchanged,noEvidence;
   final Set<String> changedIds=new LinkedHashSet<>(),receivedIds=new LinkedHashSet<>();final Map<String,Integer> changedLevels=new HashMap<>();String batch="";
   int ignored(){return received-saved;}
-  String summary(){return (batch.isEmpty()?"Lot ancien ou non associé":"Lot "+batch)+(taskCount>=0?"\n"+taskCount+" tâches · "+batchDeep+" approfondies dans ce lot · "+(taskCount-batchDeep)+" à finaliser\n"+batchReturned+" ID avec résultat enregistré · "+(taskCount-batchReturned)+" sans résultat enregistré":"")+"\n\nCET IMPORT\n"+received+" résultats reçus · "+saved+" modifications utiles\n"+newDeep+" nouvelles approfondies · "+updatedDeep+" approfondies actualisées\n"+newPreliminary+" nouvelles préliminaires · "+updatedPreliminary+" préliminaires actualisées\n\nIGNORÉES\n"+reused+" reconduites · "+unchanged+" identiques\n"+untreated+" lignes AUCUNE · "+protectedCount+" protégées · "+noEvidence+" sans information exploitable";}
+  String summary(){return (batch.isEmpty()?"Lot ancien ou non associé":"Lot "+batch)+(taskCount>=0?"\n"+taskCount+" tâches · "+batchDeep+" approfondies dans ce lot · "+(taskCount-batchDeep)+" à finaliser\n"+batchReturned+" ID avec résultat enregistré · "+(taskCount-batchReturned)+" sans résultat enregistré":"")+"\n"+opportunities+" opportunités enregistrées ou actualisées"+(opportunities>0?" · meilleure marge "+round(bestOpportunity)+" CHF":"")+"\n\nCET IMPORT\n"+received+" résultats reçus · "+saved+" modifications utiles\n"+newDeep+" nouvelles approfondies · "+updatedDeep+" approfondies actualisées\n"+newPreliminary+" nouvelles préliminaires · "+updatedPreliminary+" préliminaires actualisées\n\nIGNORÉES\n"+reused+" reconduites · "+unchanged+" identiques\n"+untreated+" lignes AUCUNE · "+protectedCount+" protégées · "+noEvidence+" sans information exploitable";}
 
  }
  // Return why an item must not replace the existing analysis.
@@ -70,7 +70,7 @@ final class MarketEngine {
  }
  static void count(Stats s,JSONObject previous,JSONObject a,String skip){
   s.received++;s.receivedIds.add(a.optString("id"));switch(skip){case "reused":s.reused++;return;case "untreated":s.untreated++;return;case "protected":s.protectedCount++;return;case "unchanged":s.unchanged++;return;case "no_evidence":s.noEvidence++;return;}
-  s.saved++;s.changedIds.add(a.optString("id"));s.changedLevels.put(a.optString("id"),MarketWorkflow.level(a));int old=MarketWorkflow.level(previous),now=MarketWorkflow.level(a);
+  s.saved++;if(MarketWorkflow.level(a)==2&&Arrays.asList("ACHETER","SURVEILLER").contains(MarketWorkflow.effectiveDecision(a))&&number(a,"net_margin_chf")&&number(a,"max_buy_chf")&&number(a,"reference_price_chf")&&a.optDouble("reference_price_chf")<=a.optDouble("max_buy_chf")&&a.optDouble("net_margin_chf")>=a.optDouble("target_margin_chf",DEFAULT_MARGIN)){s.opportunities++;s.bestOpportunity=Math.max(s.bestOpportunity,a.optDouble("net_margin_chf"));}s.changedIds.add(a.optString("id"));s.changedLevels.put(a.optString("id"),MarketWorkflow.level(a));int old=MarketWorkflow.level(previous),now=MarketWorkflow.level(a);
   if(now==2){if(old<2)s.newDeep++;else s.updatedDeep++;}else if(old==0)s.newPreliminary++;else s.updatedPreliminary++;
  }
  static void tables(SQLiteDatabase d){
