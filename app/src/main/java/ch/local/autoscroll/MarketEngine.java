@@ -231,8 +231,16 @@ final class MarketEngine {
   LinkedHashSet<String> ids=new LinkedHashSet<>();JSONArray taskIds=new JSONArray();for(int i=0;i<tasks.length();i++){String id=tasks.getJSONObject(i).getString("id");ids.add(id);taskIds.put(id);}
   String batch=UUID.randomUUID().toString();double target=target(c);
   doc.remove("new_articles");doc.remove("changed_articles");doc.put("articles",tasks);doc.put("task_ids",taskIds);doc.put("batch_count",tasks.length());doc.put("reference_library",refs);
-  doc.put("batch_id",batch);doc.put("schema",3);doc.put("target_margin_chf",target);doc.put("app_version","7.7");
-  doc.put("analysis_phase",scope.startsWith("pending:preliminary:")?"valuation":scope.startsWith("pending:none:")?"identification":"complete");doc.put("research_groups",grouped(c,tasks));
+  doc.put("batch_id",batch);doc.put("schema",3);doc.put("target_margin_chf",target);doc.put("app_version","7.8");
+  if("deals".equals(scope)){
+   for(int i=0;i<tasks.length();i++){
+    JSONObject row=tasks.getJSONObject(i),prior=row.optJSONObject("recommendation");
+    row.remove("price_changes");row.remove("analysis_pending");row.remove("legacy_analysis");
+    if(prior!=null){row.put("prior_analysis_level",MarketWorkflow.levelName(MarketWorkflow.level(prior)));row.put("prior_decision",MarketWorkflow.effectiveDecision(prior));}
+   }
+   doc.put("analysis_goal","profit_opportunities");doc.put("note","Toutes les annonces locales distinctes, y compris l’historique. seen_in_latest_collection indique une observation dans la dernière collecte, pas une disponibilité confirmée. Prioriser les annonces récentes et les meilleurs bénéfices; aucune obligation de produire une décision pour chaque ID. Les analyses précédentes sont des données de travail.");
+  }else doc.put("analysis_phase",scope.startsWith("pending:preliminary:")?"valuation":scope.startsWith("pending:none:")?"identification":"complete");
+  doc.put("research_groups",grouped(c,tasks));
   doc.put("protocol_note","Analyser uniquement task_ids. reference_library = comparables historiques importés, pas annonces à traiter. Renvoyer uniquement nouveautés ou améliorations, avec batch_id. Les données inconnues restent absentes ou null.");
   return ids;
  }
