@@ -150,6 +150,37 @@ final class MarketWorkflow {
             cmp=Long.compare(x==null?0:x.optLong("imported_at_ms"),y==null?0:y.optLong("imported_at_ms"));return cmp!=0?cmp:Long.compare(Long.parseLong(a),Long.parseLong(b));});
         JSONArray out=new JSONArray();for(String id:ids){if(limit>0&&out.length()>=limit)break;JSONObject row=known(c,id);if(row==null)row=new JSONObject().put("id",id);attachAnalysis(row,index.get(id));row.put("ricardo_url_candidate",MarketReview.link(id));out.put(row);}return out;
     }
+    // Every locally known ID is considered; latest session rows first. No analysis-level exclusion.
+    static JSONArray dealRows(Context c)throws Exception{
+        LinkedHashMap<String,JSONObject> index=analysisIndex(c);JSONArray latest=MarketCollector.latest(c);
+        LinkedHashMap<String,JSONObject> rows=new LinkedHashMap<>();
+        for(int i=0;i<latest.length();i++){JSONObject row=latest.getJSONObject(i);String id=row.optString("id");if(id.matches("[0-9]{6,15}")){row.put("seen_in_latest_collection",true);rows.put(id,row);}}
+        for(String id:index.keySet())if(!rows.containsKey(id)){JSONObject row=known(c,id);if(row==null)row=new JSONObject().put("id",id);row.put("seen_in_latest_collection",false);rows.put(id,row);}
+        JSONArray out=new JSONArray();
+        for(JSONObject row:rows.values()){
+            String id=row.getString("id");JSONObject rec=index.get(id),detail=detail(c,id);
+            attachAnalysis(row,rec);if(detail!=null)row.put("detail_observation",detail);
+            row.put("ricardo_url_candidate",MarketReview.link(id));out.put(row);
+        }
+        return out;
+    }
+    static double dealMargin(JSONObject row){
+        JSONObject rec=row.optJSONObject("recommendation");if(rec==null||level(rec)!=2)return Double.NaN;
+        String decision=effectiveDecision(rec);if(!"ACHETER".equals(decision)&&!"SURVEILLER".equals(decision))return Double.NaN;
+        double max=rec.optDouble("max_buy_chf",Double.NaN),base=rec.optDouble("reference_price_chf",Double.NaN),margin=rec.optDouble("net_margin_chf",Double.NaN);
+        String mode=rec.optString("reference_price_mode");if(!Double.isFinite(max)||!Double.isFinite(base)||!Double.isFinite(margin)||!MarketEngine.priceEvidence(rec)||!deepEvidence(rec))return Double.NaN;
+        // A later observed price can invalidate a deal; do not revive an older deal on an unverified lower price.
+        String field="auction".equals(mode)?"auction_price_raw":"buy_now_price_raw";
+        double observed=price(row.optString(field));double effective=Double.isFinite(observed)?Math.max(base,observed):base;
+        if(effective>max||rec.has("target_reachable_at_zero")&&!rec.optBoolean("target_reachable_at_zero"))return Double.NaN;
+        return MarketEngine.round(margin+base-effective);
+    }
+    static JSONArray deals(Context c)throws Exception{
+        JSONArray all=dealRows(c);ArrayList<JSONObject> candidates=new ArrayList<>();double target=MarketEngine.target(c);
+        for(int i=0;i<all.length();i++){JSONObject row=all.getJSONObject(i);double margin=dealMargin(row);if(Double.isFinite(margin)&&margin>=target){row.put("deal_margin_chf",margin);candidates.add(row);}}
+        candidates.sort((a,b)->{int m=Double.compare(b.optDouble("deal_margin_chf"),a.optDouble("deal_margin_chf"));return m!=0?m:a.optString("id").compareTo(b.optString("id"));});
+        JSONArray out=new JSONArray();for(JSONObject row:candidates)out.put(row);return out;
+    }
     static JSONObject recommendation(Context c,String id)throws Exception{
         try(SQLiteDatabase d=db(c);Cursor r=d.rawQuery("SELECT payload FROM recommendations WHERE id=?",new String[]{id})){return r.moveToFirst()?new JSONObject(r.getString(0)):null;}
     }
