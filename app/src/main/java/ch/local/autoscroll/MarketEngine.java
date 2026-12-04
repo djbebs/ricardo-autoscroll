@@ -35,7 +35,7 @@ final class MarketEngine {
  static boolean sameAnalysis(JSONObject a,JSONObject b)throws JSONException{
   if(a==null||b==null)return false;
   // Compare substantive payload, not provenance, import date or batch bookkeeping.
-  for(String k:new String[]{"decision","analysis_level","reason","brand","model","condition_report","confidence","reference_price_mode","reference_price_source_url","reference_price_checked_date","reference_price_chf","max_buy_chf","resale_chf","net_margin_chf","repair_chf","repair_minutes","commission_chf","transport_chf","other_cost_chf","target_margin_chf","checks","comparables","seasonality","analysis_evidence"})if(!sameValue(a.opt(k),b.opt(k)))return false;
+  for(String k:new String[]{"decision","analysis_level","reason","brand","model","condition_report","confidence","reference_price_mode","reference_price_source_url","reference_price_checked_date","reference_price_chf","max_buy_chf","resale_chf","net_margin_chf","repair_chf","repair_minutes","commission_chf","transport_chf","transport","transport_method","transport_certainty","other_cost_chf","target_margin_chf","checks","comparables","seasonality","analysis_evidence"})if(!sameValue(a.opt(k),b.opt(k)))return false;
   return true;
  }
  static boolean meaningful(JSONObject a){
@@ -60,7 +60,7 @@ final class MarketEngine {
   if(!meaningful(a))return "no_evidence";
   // A partial new response must not erase previously retained facts.
   if(previous!=null&&MarketWorkflow.level(previous)==1&&MarketWorkflow.level(a)==1){
-   for(String k:new String[]{"analysis_evidence","reference_price_chf","reference_price_mode","reference_price_source_url","reference_price_checked_date","comparables","brand","model","condition_report","checks"}){
+   for(String k:new String[]{"analysis_evidence","reference_price_chf","reference_price_mode","reference_price_source_url","reference_price_checked_date","comparables","brand","model","condition_report","checks","transport"}){
     Object v=previous.opt(k),n=a.opt(k);
     if(v==null||v==JSONObject.NULL||(v instanceof JSONArray&&((JSONArray)v).length()==0))continue;
     if(n==null||n==JSONObject.NULL||(n instanceof JSONArray&&((JSONArray)n).length()==0))return "protected";
@@ -216,6 +216,57 @@ final class MarketEngine {
   }
   JSONArray result=new JSONArray();for(Map.Entry<String,JSONArray> g:groups.entrySet())result.put(new JSONObject().put("group",g.getKey()).put("task_ids",g.getValue()));return result;
  }
+ static final String UNKNOWN_CATEGORY="À catégoriser";
+ static String observedCategory(String value,boolean verified){
+  String raw=value==null?"":value.trim();
+  if(raw.isEmpty()||"null".equalsIgnoreCase(raw))return "";
+  java.util.regex.Matcher category=java.util.regex.Pattern.compile("(?i)(?:^|[,;])\\s*(?:category|catégorie|kategorie)\\s*:\\s*(.+?)(?=\\s*[,;]\\s*(?:[^,;:]+\\s*:|(?:from|to|de|à|ab|bis|price|prix|preis)\\b)|$)").matcher(raw);
+  boolean categoryFilter=category.find();
+  if(categoryFilter)raw=category.group(1).trim();
+  else if(raw.matches("(?iu)^\\s*(?:brand|marque|marke)\\s*:\\s*lego\\s*(?:[,;].*)?$"))return "LEGO";
+  String key=Normalizer.normalize(raw,Normalizer.Form.NFD).replaceAll("\\p{M}+","").toLowerCase(Locale.ROOT).trim();
+  switch(key){
+   case "lawnmowers":case "lawn mowers":case "lawn mower":case "tondeuses":case "tondeuses a gazon":case "rasenmaher":return "Tondeuses";
+   case "bikes":case "bicycles":case "velos":case "fahrrader":return "Vélos";
+   case "lego":return "LEGO";
+   case "skis":case "ski":return "Skis";
+   case "barbecues":case "barbecue":case "grills":return "Barbecues";
+   case "":case "null":case "scan individuel":case "recherche":case "favori":case "aucune":case "a categoriser":return "";
+   default:return verified||categoryFilter?raw:"";
+  }
+ }
+ static JSONArray categoryGroups(JSONArray rows)throws JSONException{
+  // Groups partition task_ids. An item seen in multiple incompatible searches is
+  // flagged for review rather than counted twice or assigned to a guessed category.
+  LinkedHashMap<String,JSONObject> groups=new LinkedHashMap<>();
+  for(int i=0;i<rows.length();i++){
+   JSONObject row=rows.getJSONObject(i);
+   String direct=observedCategory(row.optString("category",""),true);
+   LinkedHashSet<String> favorites=new LinkedHashSet<>();
+   String primary=observedCategory(row.optString("favorite",""),false);
+   if(!primary.isEmpty())favorites.add(primary);
+   JSONArray observed=row.optJSONArray("favorites");
+   if(observed!=null)for(int j=0;j<observed.length();j++){
+    String candidate=observedCategory(observed.optString(j),false);
+    if(!candidate.isEmpty())favorites.add(candidate);
+   }
+   String name=!direct.isEmpty()?direct:favorites.size()==1?favorites.iterator().next():UNKNOWN_CATEGORY;
+   String source=!direct.isEmpty()?"listing_category":favorites.size()==1?"saved_search":favorites.isEmpty()?"unknown":"conflicting_saved_searches";
+   row.put("analysis_category",name).put("analysis_category_source",source);
+   if(direct.isEmpty()&&favorites.size()>1)row.put("analysis_category_candidates",new JSONArray(favorites));
+   String key=name.toLowerCase(Locale.ROOT);
+   JSONObject g=groups.get(key);
+   if(g==null){
+    g=new JSONObject().put("category",name).put("task_ids",new JSONArray()).put("latest_collection_count",0);
+    groups.put(key,g);
+   }
+   JSONArray ids=g.getJSONArray("task_ids");ids.put(row.getString("id"));g.put("count",ids.length());
+   if(row.optBoolean("seen_in_latest_collection"))g.put("latest_collection_count",g.getInt("latest_collection_count")+1);
+  }
+  JSONArray out=new JSONArray();
+  for(JSONObject g:groups.values())out.put(g);
+  return out;
+ }
  static Set<String> compact(Context c,JSONObject doc,String scope,long at,String reference)throws Exception{
   LinkedHashMap<String,JSONObject> unique=new LinkedHashMap<>();
   for(String k:new String[]{"articles","new_articles","changed_articles"}){JSONArray rows=doc.optJSONArray(k);if(rows==null)continue;for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);String id=row.optString("id");if(id.matches("[0-9]{6,15}")&&!unique.containsKey(id))unique.put(id,row);}}
@@ -231,14 +282,14 @@ final class MarketEngine {
   LinkedHashSet<String> ids=new LinkedHashSet<>();JSONArray taskIds=new JSONArray();for(int i=0;i<tasks.length();i++){String id=tasks.getJSONObject(i).getString("id");ids.add(id);taskIds.put(id);}
   String batch=UUID.randomUUID().toString();double target=target(c);
   doc.remove("new_articles");doc.remove("changed_articles");doc.put("articles",tasks);doc.put("task_ids",taskIds);doc.put("batch_count",tasks.length());doc.put("reference_library",refs);
-  doc.put("batch_id",batch);doc.put("schema",3);doc.put("target_margin_chf",target);doc.put("app_version","7.8");
+  doc.put("batch_id",batch);doc.put("schema",3);doc.put("target_margin_chf",target);doc.put("app_version","8.8");
   if("deals".equals(scope)){
    for(int i=0;i<tasks.length();i++){
     JSONObject row=tasks.getJSONObject(i),prior=row.optJSONObject("recommendation");
     row.remove("price_changes");row.remove("analysis_pending");row.remove("legacy_analysis");
     if(prior!=null){row.put("prior_analysis_level",MarketWorkflow.levelName(MarketWorkflow.level(prior)));row.put("prior_decision",MarketWorkflow.effectiveDecision(prior));}
    }
-   doc.put("analysis_goal","profit_opportunities");doc.put("note","Toutes les annonces locales distinctes, y compris l’historique. seen_in_latest_collection indique une observation dans la dernière collecte, pas une disponibilité confirmée. Prioriser les annonces récentes et les meilleurs bénéfices; aucune obligation de produire une décision pour chaque ID. Les analyses précédentes sont des données de travail.");
+   doc.put("analysis_goal","profit_opportunities");doc.put("category_groups",categoryGroups(tasks));doc.put("note","Toutes les annonces locales distinctes, y compris l’historique. seen_in_latest_collection indique une observation dans la dernière collecte, pas une disponibilité confirmée. Présélectionner chaque ID et chaque catégorie; approfondir toutes les pistes prometteuses vérifiables sans quota fixe ni obligation de produire une décision pour chaque ID. Les groupes de catégories sont indicatifs et partitionnent le lot. Donner le nombre réellement examiné et approfondi par catégorie. Les analyses précédentes sont des données de travail.");
   }else doc.put("analysis_phase",scope.startsWith("pending:preliminary:")?"valuation":scope.startsWith("pending:none:")?"identification":"complete");
   doc.put("research_groups",grouped(c,tasks));
   doc.put("protocol_note","Analyser uniquement task_ids. reference_library = comparables historiques importés, pas annonces à traiter. Renvoyer uniquement nouveautés ou améliorations, avec batch_id. Les données inconnues restent absentes ou null.");

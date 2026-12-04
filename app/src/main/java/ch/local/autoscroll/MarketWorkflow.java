@@ -35,6 +35,7 @@ final class MarketWorkflow {
     static String effectiveDecision(JSONObject rec){
         if(rec==null||level(rec)==0)return PENDING;
         String decision=rec.optString("decision");
+        if(Arrays.asList("ACHETER","SURVEILLER").contains(decision)&&!knownTransport(rec))return PENDING;
         if("PASSER".equals(decision)&&level(rec)<2)return PENDING;
         return Arrays.asList("ACHETER","SURVEILLER","PASSER").contains(decision)?decision:PENDING;
     }
@@ -55,6 +56,51 @@ final class MarketWorkflow {
         if(comps!=null)for(int i=0;i<comps.length();i++){JSONObject x=comps.optJSONObject(i);if(x==null)continue;String status=x.optString("status"),quality=x.optString("comparability");if(httpsSource(x.optString("url"))&&Double.isFinite(x.optDouble("price_chf",Double.NaN))&&x.optDouble("price_chf",-1)>=0&&Arrays.asList("vendu","invendu","en vente").contains(status)&&Arrays.asList("exact","proche").contains(quality)&&hasText(x,"model")&&(!rec.optString("id").equals(idFromUrl(x.optString("url")))))comparable=true;}
         return comparable&&Double.isFinite(rec.optDouble("resale_chf",Double.NaN))&&Double.isFinite(rec.optDouble("net_margin_chf",Double.NaN))&&Double.isFinite(rec.optDouble("max_buy_chf",Double.NaN));
     }
+    static double transportAmount(Object raw){
+        if(!(raw instanceof Number))return Double.NaN;
+        double d=((Number)raw).doubleValue();
+        return Double.isFinite(d)&&d>=0&&d<=10000000?d:Double.NaN;
+    }
+    static String transportChoice(double ship,double pickup,boolean distant){
+        if(Double.isFinite(ship)&&(distant||!Double.isFinite(pickup)||ship<=pickup))return "shipping";
+        if(Double.isFinite(pickup))return "pickup";
+        return "unknown";
+    }
+    static boolean validTransportDate(String date){
+        if(!date.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}"))return false;
+        try{return !java.time.LocalDate.parse(date).isAfter(java.time.LocalDate.now().plusDays(1));}catch(java.time.DateTimeException e){return false;}
+    }
+    static boolean knownTransport(JSONObject out){
+        return out!=null&&Double.isFinite(transportAmount(out.opt("transport_chf")));
+    }
+    static void applyTransport(JSONObject input,JSONObject out,String id)throws JSONException{
+        if(!input.has("transport"))return; // Keep legacy numeric transport_chf.
+        out.remove("transport_chf");
+        JSONObject t=input.optJSONObject("transport"),kept=new JSONObject();
+        double ship=Double.NaN,pickup=Double.NaN;boolean distant=false;
+        if(t!=null){
+            distant=Boolean.TRUE.equals(t.opt("distant"));
+            if(t.opt("distant") instanceof Boolean)kept.put("distant",distant);
+            if(t.opt("shipping_available") instanceof Boolean)kept.put("shipping_available",t.opt("shipping_available"));
+            if(t.opt("pickup_available") instanceof Boolean)kept.put("pickup_available",t.opt("pickup_available"));
+            String url=t.optString("shipping_source_url","").trim(),date=t.optString("shipping_checked_date","").trim();
+            double advertised=transportAmount(t.opt("shipping_chf"));
+            if(Double.isFinite(advertised)&&!Boolean.FALSE.equals(t.opt("shipping_available"))&&url.length()<=1000&&id.equals(idFromUrl(url))&&validTransportDate(date)){
+                ship=advertised;kept.put("shipping_chf",ship);kept.put("shipping_source_url",url);kept.put("shipping_checked_date",date);
+            }
+            String basis=t.optString("pickup_basis","").trim();
+            double estimate=transportAmount(t.opt("pickup_estimate_chf"));
+            if(Double.isFinite(estimate)&&!Boolean.FALSE.equals(t.opt("pickup_available"))&&t.opt("pickup_basis") instanceof String&&!basis.isEmpty()&&basis.length()<=1000){
+                pickup=estimate;kept.put("pickup_estimate_chf",pickup);kept.put("pickup_basis",basis);
+            }
+        }
+        if(kept.length()>0)out.put("transport",kept);
+        String method=transportChoice(ship,pickup,distant);
+        out.put("transport_method",method);
+        out.put("transport_certainty","shipping".equals(method)?"verified_listing":"pickup".equals(method)?"estimated":"unknown");
+        if("shipping".equals(method))out.put("transport_chf",ship);
+        if("pickup".equals(method))out.put("transport_chf",pickup);
+    }
     static final int MAX_IMPORT_BYTES=10*1024*1024, MAX_IMPORT_ROWS=5000;
     static final class ValidatedBatch{final JSONArray rows;final String batch;ValidatedBatch(JSONArray rows,String batch){this.rows=rows;this.batch=batch;}}
     static ValidatedBatch validate(Context c,String raw)throws Exception{
@@ -74,10 +120,11 @@ final class MarketWorkflow {
                 MarketEngine.checkItem(d,batch,id);
                 JSONObject a=new JSONObject();a.put("id",id);if(!batch.isEmpty())a.put("batch_id",batch);if(r.has("analysis_origin")&&!r.isNull("analysis_origin"))a.put("analysis_origin",r.optString("analysis_origin"));a.put("decision","A ANALYSER".equals(decision)?PENDING:decision);a.put("source","chatgpt_import_non_verifie");
                 for(String field:new String[]{"max_buy_chf","resale_chf","net_margin_chf","repair_chf","repair_minutes","commission_chf","transport_chf","other_cost_chf","reference_price_chf"}){
-                    if(!r.has(field)||r.isNull(field))continue;double value=r.getDouble(field);
+                    if(!r.has(field)||r.isNull(field)||(field.equals("transport_chf")&&r.has("transport")))continue;double value=r.getDouble(field);
                     if(!Double.isFinite(value)||Math.abs(value)>10000000||(!field.equals("net_margin_chf")&&value<0))throw new IOException("Valeur invalide : "+field+" / "+id);
                     a.put(field,value);
                 }
+                applyTransport(r,a,id);
                 String reason=r.optString("reason","");if(reason.length()>4000)throw new IOException("Commentaire trop long");a.put("reason",reason);
                 for(String key:new String[]{"brand","model","condition_report","confidence","reference_price_mode","reference_price_source_url","reference_price_checked_date"})if(r.has(key)&&!r.isNull(key))a.put(key,r.optString(key).substring(0,Math.min(1000,r.optString(key).length())));
                 for(String key:new String[]{"checks","comparables","seasonality","analysis_evidence"})if(r.has(key)&&!r.isNull(key)){
@@ -87,12 +134,16 @@ final class MarketWorkflow {
                 String declared=r.optString("analysis_level","").trim().toUpperCase(Locale.ROOT);
                 if(!declared.isEmpty()&&!Arrays.asList("AUCUNE","PRELIMINAIRE","PRÉLIMINAIRE","APPROFONDIE").contains(declared))throw new IOException("Niveau d’analyse invalide : "+id);
                 int quality=declared.equals("APPROFONDIE")?2:declared.equals("AUCUNE")?0:reason.trim().isEmpty()?0:1;
-                if(!batch.isEmpty()){
-                    // Protocol 3 ignores externally calculated values; a legacy file keeps them.
+                if(!batch.isEmpty()||r.has("transport")){
+                    // Recalculate when the import carries a known batch or structured costs.
                     a.remove("net_margin_chf");a.remove("max_buy_chf");
                     if(MarketEngine.calculate(a,target)&&"ACHETER".equals(a.optString("decision"))&&("auction".equals(a.optString("reference_price_mode"))||a.optDouble("net_margin_chf")<target)){
                         a.put("requested_decision","ACHETER");a.put("decision","SURVEILLER");a.put("reason",a.optString("reason")+" | Décision ajustée localement : enchère ou marge sous objectif.");
                     }
+                }
+                if(!knownTransport(a)){
+                    a.remove("net_margin_chf");a.remove("max_buy_chf");
+                    if(Arrays.asList("ACHETER","SURVEILLER").contains(a.optString("decision"))){a.put("requested_decision",a.optString("decision"));a.put("decision",PENDING);}
                 }
                 if(quality==2&&(!deepEvidence(a)||PENDING.equals(a.optString("decision")))){quality=reason.trim().isEmpty()?0:1;a.put("analysis_downgrade_reason","Justification approfondie ou preuves structurées insuffisantes");}
                 if(quality==0||("PASSER".equals(a.optString("decision"))&&quality<2)){a.put("requested_decision",a.optString("decision"));a.put("decision",PENDING);}
@@ -196,6 +247,7 @@ final class MarketWorkflow {
     }
     static void annotate(Context c,JSONObject row,JSONObject rec)throws Exception{
         String id=row.optString("id");long imported=rec.optLong("imported_at_ms");
+        if(!knownTransport(rec)){row.remove("adjusted_margin_chf");row.remove("above_max_buy");attachAnalysis(row,rec);return;}
         // Only adjust margin if the original price is explicit and the same sale mode is identifiable.
         java.util.regex.Matcher m=java.util.regex.Pattern.compile("Prix relevé ([0-9]+(?:[.,][0-9]+)?) CHF").matcher(rec.optString("reason"));
         double max=rec.optDouble("max_buy_chf",Double.NaN),base=rec.optDouble("reference_price_chf",Double.NaN);if(!Double.isFinite(base)&&m.find())base=price(m.group(1));
@@ -222,7 +274,7 @@ final class MarketWorkflow {
     }
     static double marginRank(JSONObject row){
         JSONObject rec=row.optJSONObject("recommendation");
-        return row.optDouble("adjusted_margin_chf",rec==null?Double.NEGATIVE_INFINITY:rec.optDouble("net_margin_chf",Double.NEGATIVE_INFINITY));
+        return !knownTransport(rec)?Double.NEGATIVE_INFINITY:row.optDouble("adjusted_margin_chf",rec.optDouble("net_margin_chf",Double.NEGATIVE_INFINITY));
     }
     static JSONArray recommended(Context c)throws Exception{
         List<JSONObject> rows=new ArrayList<>();List<String> ids=new ArrayList<>();

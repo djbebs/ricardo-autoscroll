@@ -32,6 +32,15 @@ jobs:
         run: |
           ! grep -R -E 'android.permission.INTERNET' app/src/main
 
+      - name: Test category coverage and transport costs
+        shell: bash
+        run: |
+          set -euo pipefail
+          JAR="$RUNNER_TEMP/json-20240303.jar"
+          curl --fail --silent --show-error --location --retry 3 --max-time 60 \
+            https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar --output "$JAR"
+          printf '%s  %s\n' '3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed' "$JAR" | sha256sum --check -
+          python3 tests/v88-smoke.py "$JAR"
       - name: Build and lint with network retry
         shell: bash
         run: |
@@ -78,21 +87,21 @@ jobs:
             --ks-key-alias "$SIGNING_ALIAS" \
             --ks-pass env:SIGNING_PASSWORD \
             --key-pass env:SIGNING_KEY_PASSWORD \
-            --out RicardoAutoScroll-V7.8.apk \
+            --out RicardoAutoScroll-V8.8.apk \
             "$RUNNER_TEMP/aligned.apk"
 
-          "$BT/apksigner" verify --verbose --print-certs RicardoAutoScroll-V7.8.apk
+          "$BT/apksigner" verify --verbose --print-certs RicardoAutoScroll-V8.8.apk
 
-          "$BT/aapt" dump permissions RicardoAutoScroll-V7.8.apk
+          "$BT/aapt" dump permissions RicardoAutoScroll-V8.8.apk
 
-          sha256sum RicardoAutoScroll-V7.8.apk > SHA256SUMS.txt
+          sha256sum RicardoAutoScroll-V8.8.apk > SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
         with:
-          name: RicardoAutoScroll-V7.8
+          name: RicardoAutoScroll-V8.8
           path: |
-            RicardoAutoScroll-V7.8.apk
+            RicardoAutoScroll-V8.8.apk
             SHA256SUMS.txt
           if-no-files-found: error
 
-# Rebuild V7.8 using configured permanent signing secrets.
+# Rebuild V8.8 using configured permanent signing secrets.
