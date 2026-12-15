@@ -282,7 +282,7 @@ final class MarketEngine {
   LinkedHashSet<String> ids=new LinkedHashSet<>();JSONArray taskIds=new JSONArray();for(int i=0;i<tasks.length();i++){String id=tasks.getJSONObject(i).getString("id");ids.add(id);taskIds.put(id);}
   String batch=UUID.randomUUID().toString();double target=target(c);
   doc.remove("new_articles");doc.remove("changed_articles");doc.put("articles",tasks);doc.put("task_ids",taskIds);doc.put("batch_count",tasks.length());doc.put("reference_library",refs);
-  doc.put("batch_id",batch);doc.put("schema",3);doc.put("target_margin_chf",target);doc.put("app_version","8.8");
+  doc.put("batch_id",batch);doc.put("schema",3);doc.put("target_margin_chf",target);doc.put("app_version","8.9");
   if("deals".equals(scope)){
    for(int i=0;i<tasks.length();i++){
     JSONObject row=tasks.getJSONObject(i),prior=row.optJSONObject("recommendation");
