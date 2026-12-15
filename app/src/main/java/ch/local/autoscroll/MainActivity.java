@@ -367,7 +367,353 @@ public class MainActivity extends Activity {
  void shareMarket(String scope){if(!readyMarket())return;
   Toast.makeText(this,"Préparation du JSON…",Toast.LENGTH_SHORT).show();
   new Thread(()->{try{final MarketShareProvider.Prepared prepared=MarketShareProvider.prepare(this,scope);final Uri uri=prepared.uri;
-   h.post(()->{if(isFinishing()||isDestroyed())return;String prompt=prepared.title+"\nTitre suggéré : "+prepared.title+"\n\n"+"MISSION UNIQUE : trouver les meilleures affaires de flipping en Suisse, maximiser le bénéfice net potentiel et la facilité de revente. Examine chaque ID de task_ids une seule fois avant de choisir les candidates. Sers-toi de category_groups comme inventaire, jamais comme quota. Dans chaque catégorie, approfondis autant de pistes rentables et vérifiables que possible ; une famille facile à documenter (p. ex. LEGO) ne doit pas écarter les pistes prometteuses ailleurs. Ne limite pas les catégories à mes goûts, ni à une saison ni à un budget global. La bibliothèque de comparables n’est pas une liste de tâches."+"\n\n"+"METHODE : présélection sur tous les titres bruts, prix, modes, observations et analyses existantes. Distingue annonces vues dans la dernière collecte et anciennes annonces (disponibilité inconnue). Priorise les annonces récentes, marques/modèles identifiables, écart potentiel prix/revente important, revente facile et remise en état simple. Fais un premier tri dans chaque catégorie avant de consacrer du temps aux recherches approfondies. Concentre ensuite l’effort sur les meilleures pistes de chacune, puis classe les opportunités ensemble par bénéfice net et facilité de revente. Regroupe par modèle, réutilise les preuves pertinentes et suffisamment actuelles sans assimiler les variantes. Un ou deux comparables fiables suffisent si la conclusion est solide. Si une piste échoue, passe à la suivante. Ne recommence pas l’identification d’un produit déjà documenté. Recherche le maximum d’opportunités rentables vérifiables dans cette réponse ; indique la couverture réelle, jamais un faux examen complet."+"\n\n"+"VERIFICATION : ouvre la fiche originale Ricardo par preferred_listing_url, lien ou ID exact. Vérifie prix, mode, disponibilité, fin d’enchère si visible, état déclaré, accessoires et frais. Distingue prix capturé, prix indexé ancien et prix actuel confirmé. Ne présente pas une annonce ancienne comme active ni un prix demandé comme une vente. Recherche des comparables suisses sourcés. Estime prudemment revente et coûts, explicite les hypothèses ; un devis exact n’est pas nécessaire. Si prix ou comparables insuffisants, ne recommande pas ACHETER. Évalue facilité de revente, risques, remise en état cosmétique et temps. Aucune enchère ni contact vendeur."+"\n\n"+"ECONOMIE : AutoScroll calcule marge nette et plafond d’achat. Renseigne resale_chf, commission_chf (CHF, taux expliqué), transport_chf, repair_chf, repair_minutes, other_cost_chf et reference_price_chf, mode, source, date. TRANSPORT : renseigne transport.shipping_chf d’après le tarif affiché sur la fiche Ricardo de cet ID, avec shipping_source_url et shipping_checked_date. Quand le retrait est possible et chiffrable, donne pickup_estimate_chf et pickup_basis (trajet aller-retour, distance et hypothèse de coût, sans inventer de point de départ). Indique shipping_available, pickup_available et distant uniquement s’ils sont connus ou justifiés. Compare les deux options si disponibles ; privilégie l’envoi affiché si le retrait est lointain ou plus coûteux. Pas de port à 0 sans gratuité explicite, ni de retrait à 0 par défaut. Pour un trajet inconnu, utilise null et n’affiche pas de marge définitive. Le champ transport_chf est recalculé à l’import quand transport est fourni. Respecte target_margin_chf ; ACHETER seulement si achat immédiat suffisamment confirmé et rentable ; SURVEILLER si enchère rentable au prix actuel avec plafond. PASSER seulement si rejet factuel démontré et utile, jamais après simple présélection. N’invente ni prix ni source ni vente. Un candidat non suffisamment documenté reste À ANALYSER, jamais présenté comme affaire confirmée."+"\n\n"+"RESULTATS : présente d’abord les meilleures affaires classées par bénéfice net estimé, avec titre exact, ID, lien, prix actuel, revente, coûts, marge et plafond estimés (AutoScroll recalcule ces deux valeurs), risques et facilité de revente. Bilan par catégorie : ID réellement examinés, pistes approfondies, opportunités retenues et limites. Ne transforme pas un objectif de couverture en quota fixe. Si aucune affaire rentable étayée, dis-le. Ne produis pas des dizaines de lignes préliminaires sans intérêt pour atteindre un quota."+"\n\n"+"IMPORT : JSON différentiel valide téléchargeable, uniquement les nouvelles opportunités ou analyses réellement améliorées utiles. Recopie exactement batch_id, ID de task_ids seulement, aucun doublon ni ID provenant uniquement de reference_library. Ne renvoie pas d’anciennes analyses inchangées ni de lignes AUCUNE. APPROFONDIE économique : analysis_evidence avec listing_url correspondant à cet ID, checked_date AAAA-MM-JJ, findings concrets ; reference_price_chf, reference_price_mode auction/buy_now, reference_price_source_url de cet ID, reference_price_checked_date, tous coûts chiffrés et au moins un comparable exact/proche distinct avec modèle, prix, statut vendu/invendu/en vente et URL HTTPS. Pour exclusion factuelle décisive : disqualifying_fact et source dans reason. Conserve les preuves antérieures encore valables et leurs dates. Si insuffisant, PRELIMINAIRE et À ANALYSER, seulement pour un candidat prometteur avec faits nouveaux. Ne rétrograde pas les anciennes analyses. Format {\"batch_id\":\"UUID exact\",\"recommendations\":[{\"id\":\"ID exact\",\"decision\":\"SURVEILLER\",\"analysis_level\":\"APPROFONDIE\",\"analysis_origin\":\"NEW\",\"analysis_evidence\":{\"listing_url\":null,\"checked_date\":null,\"findings\":null},\"reference_price_chf\":null,\"reference_price_mode\":null,\"reference_price_source_url\":null,\"reference_price_checked_date\":null,\"resale_chf\":null,\"commission_chf\":null,\"transport_chf\":null,\"transport\":{\"shipping_chf\":null,\"shipping_source_url\":null,\"shipping_checked_date\":null,\"pickup_estimate_chf\":null,\"pickup_basis\":null,\"shipping_available\":null,\"pickup_available\":null,\"distant\":null},\"repair_chf\":null,\"repair_minutes\":null,\"other_cost_chf\":null,\"brand\":null,\"model\":null,\"condition_report\":null,\"confidence\":null,\"reason\":\"Justification concise, revente et risques, sources\",\"checks\":[],\"comparables\":[]}]}. Comparables : brand, model, price_chf, status, comparability, differences, url, published_date, closed_date. Max 5000 lignes et 10 Mio ; si aucune amélioration, recommendations vide. Aucun champ max_buy_chf ou net_margin_chf nécessaire dans le JSON.";
+   h.post(()->{if(isFinishing()||isDestroyed())return;String prompt="MISSION RICARDO AUTOSCROLL — FLIPPING SUISSE\n"+
+       "\n"+
+       "1. OBJECTIF UNIQUE\n"+
+       "\n"+
+       "Identifier les meilleures affaires de flipping en Suisse, maximiser le bénéfice net potentiel et la facilité de revente.\n"+
+       "\n"+
+       "Traite le fichier JSON joint comme une mission complète à exécuter dans cette réponse, et non comme une première passe exploratoire.\n"+
+       "\n"+
+       "Ne demande pas de validation intermédiaire. Ne propose pas de poursuivre dans une prochaine réponse. Ne limite pas les catégories à mes goûts, à une saison, à un nombre prédéfini de recommandations ou à un budget global.\n"+
+       "\n"+
+       "Respecte target_margin_chf.\n"+
+       "\n"+
+       "2. PROTOCOLE D'EXÉCUTION OBLIGATOIRE\n"+
+       "\n"+
+       "Phase A — Inventaire et présélection exhaustive\n"+
+       "\n"+
+       "Avant toute recherche Internet approfondie :\n"+
+       "\n"+
+       "- Charge intégralement le JSON avec les outils appropriés, sans te limiter à son aperçu textuel éventuellement tronqué.\n"+
+       "- Contrôle batch_id, task_ids, articles, category_groups, analyses existantes et reference_library.\n"+
+       "- Examine individuellement chaque ID unique de task_ids.\n"+
+       "- Évalue tous les titres bruts, prix, modes de vente, marques, modèles, observations, frais de livraison et analyses existantes.\n"+
+       "- Distingue les annonces vues dans la dernière collecte des annonces anciennes dont la disponibilité est inconnue.\n"+
+       "- Si les catégories sont absentes ou inutilisables, établis une classification provisoire à partir des titres et des favoris.\n"+
+       "- Attribue une priorité de recherche à chaque ID selon son potentiel économique, sa facilité de revente, son niveau d'identification, ses risques et la disponibilité probable de preuves.\n"+
+       "\n"+
+       "Maintiens un registre interne par ID indiquant sa priorité, son état de traitement, les recherches effectuées et leur résultat.\n"+
+       "\n"+
+       "La bibliothèque de comparables n'est pas une liste de tâches.\n"+
+       "\n"+
+       "CONTRÔLE OBLIGATOIRE : la présélection doit couvrir 100 % des ID de task_ids avant de commencer la phase B. Un simple comptage des ID ne constitue pas une présélection.\n"+
+       "\n"+
+       "Phase B — Organisation des recherches\n"+
+       "\n"+
+       "Regroupe les pistes prioritaires par marque, modèle, type de produit et marché de revente.\n"+
+       "\n"+
+       "Organise les recherches par lots afin de mutualiser les requêtes et les comparables.\n"+
+       "\n"+
+       "Exploite les analyses et preuves existantes encore pertinentes. Ne recommence pas l'identification d'un produit déjà correctement documenté.\n"+
+       "\n"+
+       "Ne confonds pas des variantes différentes d'un même modèle.\n"+
+       "\n"+
+       "Utilise category_groups comme inventaire, jamais comme quota.\n"+
+       "\n"+
+       "Assure une première exploration des pistes prometteuses de toutes les familles avant de concentrer davantage d'effort sur les plus rentables.\n"+
+       "\n"+
+       "Une famille facile à documenter, par exemple LEGO, ne doit pas monopoliser les recherches au détriment de l'outillage, de l'électronique, des montres, des métaux, des pièces détachées ou d'autres catégories prometteuses.\n"+
+       "\n"+
+       "Phase C — Vérifications approfondies\n"+
+       "\n"+
+       "Vérifie systématiquement les pistes prioritaires.\n"+
+       "\n"+
+       "Pour chaque piste :\n"+
+       "\n"+
+       "1. Recherche la fiche Ricardo originale.\n"+
+       "2. Vérifie le prix, le mode de vente, la disponibilité, la fin d'enchère, l'état, les accessoires et les frais.\n"+
+       "3. Identifie précisément le produit.\n"+
+       "4. Recherche les comparables suisses pertinents.\n"+
+       "5. Évalue la rentabilité nette, les risques, la facilité de revente et le travail nécessaire.\n"+
+       "6. Enregistre immédiatement les preuves et le résultat.\n"+
+       "\n"+
+       "Si le lien direct échoue, utilise successivement les méthodes alternatives pertinentes :\n"+
+       "\n"+
+       "- preferred_listing_url ;\n"+
+       "- ricardo_url_candidate ;\n"+
+       "- recherche de l'ID exact ;\n"+
+       "- recherche du titre exact ;\n"+
+       "- recherche du titre avec l'ID ;\n"+
+       "- variantes linguistiques et URL Ricardo complètes retrouvées.\n"+
+       "\n"+
+       "Si une recherche ne produit plus d'information utile, passe à la piste suivante. Ne consacre pas une part disproportionnée de l'effort à une annonce difficilement accessible.\n"+
+       "\n"+
+       "Une ou deux preuves comparables solides suffisent lorsque la conclusion économique est robuste. Ne multiplie pas inutilement les recherches pour une piste déjà suffisamment documentée.\n"+
+       "\n"+
+       "Phase D — Gestion dynamique de l'effort\n"+
+       "\n"+
+       "Optimise le nombre d'opportunités rentables vérifiées par rapport à l'effort de recherche.\n"+
+       "\n"+
+       "Priorise :\n"+
+       "\n"+
+       "- bénéfice net potentiel élevé ;\n"+
+       "- écart important entre prix d'achat et valeur de revente ;\n"+
+       "- marque et modèle identifiables ;\n"+
+       "- demande et facilité de revente ;\n"+
+       "- remise en état simple ;\n"+
+       "- annonces récentes ;\n"+
+       "- achats immédiats attractifs ;\n"+
+       "- enchères proches de leur échéance ;\n"+
+       "- lots pouvant être revendus séparément ;\n"+
+       "- matériel sous-évalué ou mal catégorisé ;\n"+
+       "- annonces dont les comparables peuvent être réutilisés.\n"+
+       "\n"+
+       "Après chaque groupe de recherches, réévalue les pistes restantes et adapte les priorités.\n"+
+       "\n"+
+       "Évite les recherches redondantes, les longues descriptions intermédiaires, les analyses économiques prématurées et les comparables excessivement nombreux.\n"+
+       "\n"+
+       "Utilise l'essentiel de l'effort disponible pour rechercher et vérifier les affaires, plutôt que pour rédiger la présentation.\n"+
+       "\n"+
+       "Ne considère jamais un nombre arbitraire d'opportunités trouvées comme une condition suffisante de clôture.\n"+
+       "\n"+
+       "3. VÉRIFICATION DES DONNÉES\n"+
+       "\n"+
+       "Distingue strictement :\n"+
+       "\n"+
+       "- prix capturé par AutoScroll ;\n"+
+       "- prix indexé ancien ;\n"+
+       "- prix actuel confirmé ;\n"+
+       "- prochaine enchère ;\n"+
+       "- prix d'achat immédiat ;\n"+
+       "- prix demandé pour un comparable ;\n"+
+       "- prix réellement vendu.\n"+
+       "\n"+
+       "Ne présente pas une annonce ancienne comme active ni un prix demandé comme une vente réalisée.\n"+
+       "\n"+
+       "Recherche des comparables suisses sourcés, de préférence des ventes réalisées.\n"+
+       "\n"+
+       "Estime prudemment la valeur de revente. Explicite les différences de modèle, d'état, d'accessoires et de composition.\n"+
+       "\n"+
+       "Pour les lots, évalue la revente globale et la revente fractionnée lorsque cela améliore réellement le bénéfice. Intègre le temps de tri, de préparation et le risque d'invendus.\n"+
+       "\n"+
+       "N'invente aucun prix, état, accessoire, frais, disponibilité, comparable ou résultat de vente.\n"+
+       "\n"+
+       "Si les preuves sont insuffisantes, conserve la piste en À ANALYSER uniquement si son potentiel et les nouvelles informations obtenues justifient sa présence dans les résultats.\n"+
+       "\n"+
+       "Aucune enchère et aucun contact vendeur.\n"+
+       "\n"+
+       "4. ÉCONOMIE\n"+
+       "\n"+
+       "AutoScroll recalcule la marge nette et le plafond d'achat.\n"+
+       "\n"+
+       "Renseigne :\n"+
+       "\n"+
+       "- resale_chf\n"+
+       "- commission_chf\n"+
+       "- transport_chf\n"+
+       "- repair_chf\n"+
+       "- repair_minutes\n"+
+       "- other_cost_chf\n"+
+       "- reference_price_chf\n"+
+       "- reference_price_mode\n"+
+       "- reference_price_source_url\n"+
+       "- reference_price_checked_date\n"+
+       "\n"+
+       "Explique le taux de commission utilisé. Vérifie le barème applicable lorsque possible.\n"+
+       "\n"+
+       "Évalue la remise en état cosmétique, les consommables, l'emballage, les tests et les autres frais pertinents.\n"+
+       "\n"+
+       "Distingue les coûts confirmés des estimations.\n"+
+       "\n"+
+       "Pour les articles nécessitant une réparation mécanique ou électronique incertaine, ne suppose pas que cette réparation réussira.\n"+
+       "\n"+
+       "Transport\n"+
+       "\n"+
+       "Renseigne transport.shipping_chf d'après le tarif affiché sur la fiche Ricardo de cet ID, avec shipping_source_url et shipping_checked_date.\n"+
+       "\n"+
+       "Quand le retrait est possible et chiffrable, renseigne pickup_estimate_chf et pickup_basis, avec trajet aller-retour, distance et hypothèse de coût.\n"+
+       "\n"+
+       "N'invente pas de point de départ.\n"+
+       "\n"+
+       "Indique shipping_available, pickup_available et distant uniquement lorsqu'ils sont connus ou justifiés.\n"+
+       "\n"+
+       "Compare les options disponibles. Privilégie l'envoi affiché si le retrait est lointain ou plus coûteux.\n"+
+       "\n"+
+       "Ne renseigne jamais un port à zéro sans gratuité explicite, ni un retrait à zéro par défaut.\n"+
+       "\n"+
+       "Pour un trajet inconnu, utilise null et ne présente pas de marge définitive.\n"+
+       "\n"+
+       "Le champ transport_chf est recalculé à l'import lorsque transport est fourni.\n"+
+       "\n"+
+       "5. DÉCISIONS\n"+
+       "\n"+
+       "ACHETER : achat immédiat suffisamment confirmé, comparables pertinents, coûts chiffrés et marge nette conforme à target_margin_chf.\n"+
+       "\n"+
+       "SURVEILLER : enchère suffisamment documentée et rentable au prix actuel, avec plafond d'achat économique.\n"+
+       "\n"+
+       "À ANALYSER : candidat prometteur ayant apporté des faits nouveaux, mais dont les preuves restent insuffisantes pour confirmer la rentabilité.\n"+
+       "\n"+
+       "PASSER : rejet factuel démontré, sourcé et utile. Ne jamais attribuer PASSER après une simple présélection ou un échec d'accès à la fiche.\n"+
+       "\n"+
+       "Une annonce non approfondie conserve son analyse existante.\n"+
+       "\n"+
+       "Ne rétrograde pas une ancienne analyse valide.\n"+
+       "\n"+
+       "6. CONTRÔLE DE CLÔTURE OBLIGATOIRE\n"+
+       "\n"+
+       "Avant de produire les résultats définitifs, contrôle le registre interne.\n"+
+       "\n"+
+       "Vérifie que :\n"+
+       "\n"+
+       "- 100 % des ID de task_ids ont été réellement présélectionnés ;\n"+
+       "- toutes les familles prometteuses ont été explorées ;\n"+
+       "- chaque piste prioritaire a fait l'objet d'une tentative de vérification ;\n"+
+       "- les méthodes alternatives pertinentes ont été utilisées en cas de blocage ;\n"+
+       "- les pistes les plus rentables ont reçu suffisamment d'effort ;\n"+
+       "- aucune recherche inutilement répétitive n'a écarté des pistes plus prometteuses ;\n"+
+       "- aucune opportunité étayée et rentable n'a été oubliée dans l'export ;\n"+
+       "- les analyses existantes n'ont pas été dégradées.\n"+
+       "\n"+
+       "Distingue impérativement :\n"+
+       "\n"+
+       "A. Vérification concluante.\n"+
+       "\n"+
+       "B. Vérification tentée mais bloquée, avec cause précise.\n"+
+       "\n"+
+       "C. Vérification non tentée.\n"+
+       "\n"+
+       "Une piste non tentée ne peut jamais être présentée comme inaccessible ou impossible à vérifier.\n"+
+       "\n"+
+       "Tant qu'il reste des pistes prioritaires non tentées, poursuis les recherches dans la mesure des capacités disponibles avant de rédiger la réponse finale.\n"+
+       "\n"+
+       "En cas de limite technique ou de capacité réelle, livre les résultats obtenus, quantifie précisément le travail non effectué et ne prétends pas avoir terminé la mission.\n"+
+       "\n"+
+       "7. RÉSULTATS UTILISATEUR\n"+
+       "\n"+
+       "Présente directement les meilleures affaires, classées principalement par bénéfice net estimé, puis par facilité de revente, risque et effort nécessaire.\n"+
+       "\n"+
+       "Pour chaque opportunité retenue :\n"+
+       "\n"+
+       "- titre original exact et indication si tronqué ;\n"+
+       "- ID exact ;\n"+
+       "- lien Ricardo ;\n"+
+       "- prix et mode de vente ;\n"+
+       "- valeur de revente prudente ;\n"+
+       "- frais détaillés ;\n"+
+       "- bénéfice net estimé ;\n"+
+       "- plafond d'achat estimé ;\n"+
+       "- état et accessoires ;\n"+
+       "- facilité de revente ;\n"+
+       "- risques ;\n"+
+       "- travaux et temps nécessaires ;\n"+
+       "- sources ;\n"+
+       "- décision.\n"+
+       "\n"+
+       "Ne présente pas de marge définitive lorsque les données indispensables sont inconnues.\n"+
+       "\n"+
+       "Présente ensuite un bilan par catégorie :\n"+
+       "\n"+
+       "- nombre d'ID ;\n"+
+       "- nombre réellement présélectionné ;\n"+
+       "- nombre de pistes prioritaires ;\n"+
+       "- nombre de vérifications tentées ;\n"+
+       "- nombre de vérifications concluantes ;\n"+
+       "- nombre de vérifications bloquées ;\n"+
+       "- nombre de pistes prioritaires non tentées ;\n"+
+       "- nombre d'opportunités retenues.\n"+
+       "\n"+
+       "Indique les causes des blocages et les limites réelles.\n"+
+       "\n"+
+       "Ne produis pas des dizaines de lignes préliminaires sans intérêt pour atteindre un quota.\n"+
+       "\n"+
+       "Si aucune affaire rentable n'est suffisamment étayée, dis-le clairement.\n"+
+       "\n"+
+       "8. EXPORT JSON DIFFÉRENTIEL UNIQUE\n"+
+       "\n"+
+       "Produis un seul fichier JSON final valide et téléchargeable pour AutoScroll.\n"+
+       "\n"+
+       "Inclure uniquement les nouvelles opportunités ou les analyses réellement améliorées et utiles.\n"+
+       "\n"+
+       "Recopie exactement batch_id.\n"+
+       "\n"+
+       "Utilise uniquement les ID appartenant à task_ids.\n"+
+       "\n"+
+       "Aucun doublon, aucun ID provenant uniquement de reference_library, aucune ancienne analyse inchangée, aucune ligne AUCUNE.\n"+
+       "\n"+
+       "APPROFONDIE économique exige :\n"+
+       "\n"+
+       "- analysis_evidence avec listing_url correspondant à cet ID ;\n"+
+       "- checked_date au format AAAA-MM-JJ ;\n"+
+       "- findings concrets ;\n"+
+       "- reference_price_chf ;\n"+
+       "- reference_price_mode auction ou buy_now ;\n"+
+       "- reference_price_source_url correspondant à cet ID ;\n"+
+       "- reference_price_checked_date ;\n"+
+       "- tous les coûts chiffrés ;\n"+
+       "- au moins un comparable exact ou proche, distinct, avec modèle, prix, statut et URL HTTPS.\n"+
+       "\n"+
+       "Pour une exclusion factuelle décisive, renseigne disqualifying_fact et sa source dans reason.\n"+
+       "\n"+
+       "Conserve les preuves antérieures encore valables et leurs dates.\n"+
+       "\n"+
+       "Si les données restent insuffisantes, utilise PRELIMINAIRE et À ANALYSER, uniquement pour un candidat prometteur avec des faits nouveaux.\n"+
+       "\n"+
+       "Format :\n"+
+       "\n"+
+       "{\n"+
+       "  \"batch_id\": \"UUID exact\",\n"+
+       "  \"recommendations\": [\n"+
+       "    {\n"+
+       "      \"id\": \"ID exact\",\n"+
+       "      \"decision\": \"SURVEILLER\",\n"+
+       "      \"analysis_level\": \"APPROFONDIE\",\n"+
+       "      \"analysis_origin\": \"NEW\",\n"+
+       "      \"analysis_evidence\": {\n"+
+       "        \"listing_url\": null,\n"+
+       "        \"checked_date\": null,\n"+
+       "        \"findings\": null\n"+
+       "      },\n"+
+       "      \"reference_price_chf\": null,\n"+
+       "      \"reference_price_mode\": null,\n"+
+       "      \"reference_price_source_url\": null,\n"+
+       "      \"reference_price_checked_date\": null,\n"+
+       "      \"resale_chf\": null,\n"+
+       "      \"commission_chf\": null,\n"+
+       "      \"transport_chf\": null,\n"+
+       "      \"transport\": {\n"+
+       "        \"shipping_chf\": null,\n"+
+       "        \"shipping_source_url\": null,\n"+
+       "        \"shipping_checked_date\": null,\n"+
+       "        \"pickup_estimate_chf\": null,\n"+
+       "        \"pickup_basis\": null,\n"+
+       "        \"shipping_available\": null,\n"+
+       "        \"pickup_available\": null,\n"+
+       "        \"distant\": null\n"+
+       "      },\n"+
+       "      \"repair_chf\": null,\n"+
+       "      \"repair_minutes\": null,\n"+
+       "      \"other_cost_chf\": null,\n"+
+       "      \"brand\": null,\n"+
+       "      \"model\": null,\n"+
+       "      \"condition_report\": null,\n"+
+       "      \"confidence\": null,\n"+
+       "      \"reason\": \"Justification concise, revente, risques et sources\",\n"+
+       "      \"checks\": [],\n"+
+       "      \"comparables\": []\n"+
+       "    }\n"+
+       "  ]\n"+
+       "}\n"+
+       "\n"+
+       "Champs des comparables : brand, model, price_chf, status, comparability, differences, url, published_date, closed_date.\n"+
+       "\n"+
+       "Maximum 5000 lignes et 10 Mio.\n"+
+       "\n"+
+       "Si aucune amélioration utile, recommendations vide.\n"+
+       "\n"+
+       "Aucun champ max_buy_chf ou net_margin_chf nécessaire dans le JSON.\n"+
+       "\n"+
+       "Avant livraison, valide automatiquement la syntaxe JSON, le batch_id, l'appartenance des ID à task_ids, l'absence de doublons et la cohérence des décisions avec les preuves.\n"+
+       "\n"+
+       "9. RÈGLE FINALE\n"+
+       "\n"+
+       "La priorité absolue est de trouver le maximum de bénéfices exploitables, pas de produire un rapport volumineux.\n"+
+       "\n"+
+       "Ne confonds jamais inventaire, présélection, tentative de vérification et analyse approfondie.\n"+
+       "\n"+
+       "Ne clôture pas prématurément la mission parce que quelques bonnes affaires ont été trouvées.\n"+
+       "\n"+
+       "Ne demande pas à l'utilisateur de relancer l'analyse pour effectuer un travail qui pouvait être réalisé dans la réponse actuelle.";
     ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Prompt Ricardo",prompt));
     Intent i=new Intent(Intent.ACTION_SEND).setType("application/json").putExtra(Intent.EXTRA_STREAM,uri).putExtra(Intent.EXTRA_SUBJECT,prepared.title).putExtra(Intent.EXTRA_TEXT,prompt).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_ACTIVITY_NEW_TASK);i.setClipData(ClipData.newRawUri("Ricardo JSON",uri));
     i.setPackage("com.openai.chatgpt");try{startActivity(i);MarketTimeline.exported(this,"chatgpt",scope,prepared.ids,prepared.title);p.edit().putString("lastChatTitleV74",prepared.title).apply();}catch(ActivityNotFoundException e){i.setPackage(null);try{startActivity(Intent.createChooser(i,"Partager JSON (prompt copié)"));MarketTimeline.exported(this,"chooser",scope,prepared.ids,prepared.title);p.edit().putString("lastChatTitleV74",prepared.title).apply();}catch(ActivityNotFoundException ex){Toast.makeText(this,"Partage indisponible, utilisez Export JSON",Toast.LENGTH_LONG).show();}}
