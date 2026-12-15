@@ -93,21 +93,21 @@ jobs:
             --ks-key-alias "$SIGNING_ALIAS" \
             --ks-pass env:SIGNING_PASSWORD \
             --key-pass env:SIGNING_KEY_PASSWORD \
-            --out RicardoAutoScroll-V8.9.apk \
+            --out RicardoAutoScroll-V8.10.apk \
             "$RUNNER_TEMP/aligned.apk"
 
-          "$BT/apksigner" verify --verbose --print-certs RicardoAutoScroll-V8.9.apk
+          "$BT/apksigner" verify --verbose --print-certs RicardoAutoScroll-V8.10.apk
 
-          "$BT/aapt" dump permissions RicardoAutoScroll-V8.9.apk
+          "$BT/aapt" dump permissions RicardoAutoScroll-V8.10.apk
 
-          sha256sum RicardoAutoScroll-V8.9.apk > SHA256SUMS.txt
+          sha256sum RicardoAutoScroll-V8.10.apk > SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4
         with:
-          name: RicardoAutoScroll-V8.9
+          name: RicardoAutoScroll-V8.10
           path: |
-            RicardoAutoScroll-V8.9.apk
+            RicardoAutoScroll-V8.10.apk
             SHA256SUMS.txt
           if-no-files-found: error
 
-# Rebuild V8.9 using configured permanent signing secrets.
+# Rebuild V8.10 using configured permanent signing secrets.
