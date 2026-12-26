@@ -1,10 +1,18 @@
-# Ricardo Scroll V0.4
+# Ricardo Scroll V0.4.1
 
-Extension Chrome Manifest V3. V0.3 validée sur le compte réel : 4/4 recherches ouvertes automatiquement. V0.4 conserve cette navigation et ajoute un défilement vertical borné, sans API ni collecte des annonces.
+Extension Chrome Manifest V3. V0.3 validée sur le compte réel : 4/4 recherches ouvertes automatiquement. La V0.4.1 conserve le défilement et sélectionne la liste horizontale au début de chaque recherche.
 
 ## Mise à jour
 
-Extraire le ZIP et remplacer les fichiers du dossier `ricardo-scroll-extension` déjà chargé dans Chrome. Ouvrir `chrome://extensions/` puis recharger Ricardo Scroll avec la flèche circulaire. Vérifier la version 0.4.0. Aucun nouveau droit par rapport à V0.3.
+Extraire le ZIP et remplacer les fichiers du dossier `ricardo-scroll-extension` déjà chargé dans Chrome. Ouvrir `chrome://extensions/` puis recharger Ricardo Scroll avec la flèche circulaire. Fermer le panneau précédent, vérifier la version 0.4.1 et cliquer sur R. Les permissions restent celles de la V0.4.
+
+## Affichage des annonces
+
+« Liste horizontale » est sélectionné par défaut. « Tuiles » permet de revenir à la grille. Le choix utilise les contrôles de Ricardo qui peuvent aussi conserver cette préférence. Pour le test, sélectionner 10 s et cliquer sur « Voir Ricardo » pendant le parcours.
+
+Sur chaque page de résultats reconnue, l’extension vérifie le mode actif et clique au plus une fois sur le bouton d’affichage choisi. La minuterie démarre après cette étape. Si le sélecteur manque ou reste ambigu, le parcours conserve la vue courante et le signale. Dans la vue liste demandée, le retour à la ligne est activé sur les titres reconnus au début du défilement et à chaque pas. Aucun texte n’est inventé, aucune fiche n’est ouverte. Il faut que le texte complet existe déjà dans la page.
+
+Le journal indique la vue confirmée ou non. Le JSON inclut le mode demandé dans `layout`, puis `layout_status`, `layout_detail`, `layout_clicked` et `title_elements_max` par recherche. Ce dernier indicateur compte les éléments de titre reconnus lors du contrôle le plus fourni. Il ne certifie pas la présence de tous les titres ni leur intégralité. Les titres des annonces ne sont pas enregistrés.
 
 ## Utilisation
 
@@ -19,6 +27,8 @@ Extraire le ZIP et remplacer les fichiers du dossier `ricardo-scroll-extension` 
 - Lecture des liens visibles des favoris, accès uniquement aux deux hôtes HTTPS Ricardo. Utilisation du DOM de la page normale, pas d'API ni extraction de résultats, pas de cookies ou mots de passe. Aucun téléchargement automatique, achat, enchère ou modification de favoris.
 - Arrêt sur page inattendue, marqueur de résultats absent, challenge ou connexion détectés, déplacement bloqué ou onglet fermé. Aucun contournement de CAPTCHA. Respecter les conditions d'utilisation de Ricardo.
 - Les timers s'exécutent depuis le panneau Chrome. Une seconde est un intervalle cible ; le navigateur peut ralentir un onglet en arrière-plan. Le défilement ne couvre que la page courante et sa durée maximale ; il ne garantit pas de parcourir toutes les annonces ou toutes les pages. La détection des favoris ne garantit pas de compter les favoris non rendus dans le DOM.
-- 19 tests automatisés réussis sur des fixtures DOM et un contrôleur Chrome simulé, dont séquence complète (dernière recherche incluse), arrêt manuel et challenge. Le défilement réel dans Chrome sur Ricardo reste à valider. Le binaire Chromium de l'environnement de développement n'est pas disponible.
+- 27 tests sur pages et contrôleur Chrome simulés. Les sélecteurs des deux boutons et la limite de deux lignes en grille ont été contrôlés sur la recherche publique « konvolut ». Le basculement dans le profil Chrome connecté reste à valider. Une liste peut afficher moins d’annonces à durée égale.
 
-Commande de développement facultative : `node --test tests/*.test.cjs` (Node.js récent, pas de dépendances).
+Commande de développement facultative avec Node.js récent sans dépendances
+
+`node --test tests/*.test.cjs`

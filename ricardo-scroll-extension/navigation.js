@@ -6,14 +6,14 @@ function isSearch(value){return isRicardo(value)&&/^\/(fr|de|it|en)\/s(?:\/|$)/.
 function safeSearch(value){if(!isSearch(value))return null;const u=new URL(value);if([...u.searchParams.keys()].some(k=>/token|auth|session|password|credential|secret|signature/i.test(k)))return null;u.hash='';return u.href;}
 function matchesSearch(expected,actual){if(!safeSearch(expected)||!isSearch(actual))return false;const a=new URL(expected),b=new URL(actual);if(a.pathname.replace(/\/$/,'')!==b.pathname.replace(/\/$/ ,''))return false;for(const key of new Set(a.searchParams.keys())){if(JSON.stringify(a.searchParams.getAll(key).sort())!==JSON.stringify(b.searchParams.getAll(key).sort()))return false;}return true;}
 // Executed in the page, without accessing application internals, cookies or network APIs.
-function inspectPage(mode,step=0,expected=null){
+function inspectPage(mode,step=0,expected=null,view=null){
  const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').trim().toLowerCase();
  const visible=el=>{const r=el.getBoundingClientRect(),s=getComputedStyle(el);return r.width>0&&r.height>0&&s.visibility==='visible'&&s.display!=='none';};
  const official=raw=>{try{let u=new URL(raw,location.href);return u.protocol==='https:'&&['ricardo.ch','www.ricardo.ch'].includes(u.hostname)&&!u.username&&!u.password&&!u.port?u:null;}catch{return null;}};
  const path=location.pathname;
  const top=norm(document.title+' '+(document.body?.innerText||'').slice(0,1400));
  if(/captcha|challenge|verify|verification|login|signin|auth|callback/i.test(path)||/just a moment|verify (that )?you are human|verifiez que vous etes humain|verification de securite|sicherheitsuberprufung|access denied|acces refuse|too many requests|robot check|unusual traffic|checking your browser/.test(top)||document.querySelector('iframe[src*="captcha"],iframe[src*="challenges.cloudflare.com"],input[type="password"]'))return {state:'manual'};
- if(mode==='results'||mode==='scroll'||mode==='scrollStart'){ 
+ if(['results','scroll','scrollStart','layout','layoutCheck'].includes(mode)){ 
    if(!/^\/(fr|de|it|en)\/s(?:\/|$)/.test(path))return {state:'unexpected'};
    // Require a normal search-page marker before continuing. Do not read listings.
    const hasMarker=[...document.querySelectorAll('button,a,[role="button"],h1,h2,label')].some(el=>visible(el)&&/^(enregistrer la recherche|recherche enregistree|suche merken|suche speichern|save search|salva ricerca|recherche avancee|erweiterte suche|advanced search|prix|preis|price|prezzo)$/.test(norm(el.innerText||el.textContent||el.getAttribute('aria-label'))));
@@ -23,6 +23,68 @@ function inspectPage(mode,step=0,expected=null){
    const target=official(expected), actual=official(location.href);
    if(!target||!actual||target.pathname.replace(/\/$/,'')!==actual.pathname.replace(/\/$/,''))return {state:'unexpected'};
    for(const key of new Set(target.searchParams.keys()))if(JSON.stringify(target.searchParams.getAll(key).sort())!==JSON.stringify(actual.searchParams.getAll(key).sort()))return {state:'unexpected'};
+   // Use the native Ricardo view controls, never an article or seller action.
+   if(mode==='layout'||mode==='layoutCheck'){
+     const requested=step;
+     if(!['list','grid'].includes(requested))return {state:'unexpected'};
+     const findIcons = kind => [...document.querySelectorAll(
+       'main button [data-testid="view_'+kind+'"]'
+     )].filter(visible);
+     const wanted=findIcons(requested), other=findIcons(requested==='list'?'grid':'list');
+     const selected=icon=>icon.classList.contains('MuiSvgIcon-colorPrimary') ||
+       icon.closest('button')?.getAttribute('aria-pressed')==='true';
+     const cards=[...document.querySelectorAll('main a[href*="/a/"]')].filter(visible);
+     const first=cards[0]?.getBoundingClientRect(), second=cards[1]?.getBoundingClientRect();
+     const geometry=first && second && first.width && first.height
+       ? (Math.abs(first.top-second.top)<5 ? 'grid' :
+           Math.abs(first.left-second.left)<5 && first.width>first.height*1.6 ? 'list' : null)
+       : null;
+     if(wanted.length>1 || other.length>1)return {state:'ambiguous'};
+     const icon=wanted[0], button=icon?.closest('button');
+     const active=icon && selected(icon), opposite=other[0] && selected(other[0]);
+     if(active && opposite)return {state:'ambiguous'};
+     if((active && (!geometry || geometry===requested)) || (!opposite && geometry===requested))
+       return {state:'confirmed'};
+     if(mode==='layoutCheck'||active)return {state:'pending'};
+     if(!button||!visible(button)||button.type!=='button'||button.disabled||
+        button.getAttribute('aria-disabled')==='true'||button.closest('a,form,[role="dialog"]')||
+        !other[0]||other[0].closest('button')===button)return {state:'unavailable'};
+     if([...document.querySelectorAll('[role="dialog"],dialog[open]')].some(visible))
+       return {state:'dialog'};
+     button.click();
+     return {state:'requested'};
+   }
+
+   // Unclamp only product titles. Leave names, prices, links and image data untouched.
+   // Recheck on each step for cards rendered while scrolling.
+   let wrapped=0;
+   if(view==='list'){
+     const titles=[];
+     for(const card of document.querySelectorAll('main a[href*="/a/"]')){
+       const href=official(card.href);
+       if(!href||!/^\/(fr|de|it|en)\/a\//.test(href.pathname))continue;
+       const candidates=[...card.querySelectorAll('h2,h3,h4,[role="heading"],span.MuiTypography-root,p.MuiTypography-root,[data-testid*="title" i]')]
+         .filter(el=>!el.closest('button')&&visible(el));
+       const alt=Array.from(card.querySelectorAll('img[alt]'),img=>img.alt.trim()).filter(Boolean);
+       const title=candidates.find(el=>alt.includes(el.textContent.trim())) ||
+         candidates.find(el=>el.matches('h2,h3,h4,[role="heading"],[data-testid*="title" i]')) ||
+         candidates.find(el=>el.matches('.MuiTypography-body1') &&
+           (parseInt(getComputedStyle(el).getPropertyValue('-webkit-line-clamp'),10)>0 ||
+            getComputedStyle(el).textOverflow==='ellipsis'));
+       if(title)titles.push(title);
+     }
+     for(const title of titles){
+       if(title.style.getPropertyValue('-webkit-line-clamp')!=='none' ||
+          title.style.getPropertyValue('white-space')!=='normal'){
+         for(const [prop,value] of Object.entries({
+           '-webkit-line-clamp':'none','line-clamp':'none','white-space':'normal',
+           'text-overflow':'clip','overflow':'visible','overflow-wrap':'anywhere',
+           'max-height':'none','height':'auto','min-width':'0','display':'block'
+         }))title.style.setProperty(prop,value,'important');
+       }
+       wrapped++;
+     }
+   }
    const amount=Number(step);
    if(mode==='scroll'&&(!Number.isFinite(amount)||amount<1||amount>700))return {state:'unexpected'};
    const root=document.scrollingElement;
@@ -32,9 +94,9 @@ function inspectPage(mode,step=0,expected=null){
    // Only a bounded vertical scroll. No clicks, pagination, requests or persistent timers in Ricardo.
    const next=mode==='scrollStart'?0:Math.min(Math.max(0,height-viewport),before+amount);
    if(typeof root.scrollTo==='function')root.scrollTo({top:next,behavior:'instant'});else root.scrollTop=next;
-   if(mode==='scrollStart')return {state:Math.abs(root.scrollTop)<=3?'ready':'waiting'};
+   if(mode==='scrollStart')return {wrapped,state:Math.abs(root.scrollTop)<=3?'ready':'waiting'};
    const after=root.scrollTop;
-   return {state:'scrolled',before,after,viewport,height:root.scrollHeight,bottom:after+viewport>=root.scrollHeight-3};
+   return {state:'scrolled',wrapped,before,after,viewport,height:root.scrollHeight,bottom:after+viewport>=root.scrollHeight-3};
  }
  if(!/^\/fr\/my-ricardo\/saved\/searches\/?$/.test(path))return {state:'unexpected'};
  const anchors=[...document.querySelectorAll('a[href]')];const entries=[];const seen=new Set();

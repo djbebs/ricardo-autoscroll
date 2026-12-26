@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Ricardo Scroll",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Défilement automatique contrôlé des recherches favorites Ricardo.",
   "permissions": [
     "scripting",
@@ -15,6 +15,6 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Ricardo Scroll V0.4"
+    "default_title": "Ricardo Scroll V0.4.1"
   }
 }
