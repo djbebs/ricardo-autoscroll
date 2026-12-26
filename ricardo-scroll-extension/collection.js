@@ -36,7 +36,7 @@ function fields(card) {
   const shipping = /^(?:[+]\s*)?(?:livraison|envoi|expédition|frais (?:de port|d['’]envoi)|versand(?:kosten)?|spedizione|shipping)\b/i;
   const condition = /^(?:[ée]tat\s*:?\s*)?(?:neuf|comme neuf|d['’]occasion|occasion|utilisé|défectueux|antique|neuwertig|neu|gebraucht|defekt|nuovo|usato|difettoso|new|used)(?:\s*\([^)]*\))?$/i;
   const when = /^(?:(?:aujourd['’]hui|demain|heute|morgen|oggi|domani|today|tomorrow|lun|mar|mer|jeu|ven|sam|dim|mo|di|mi|do|fr|sa|so)\b.*\d{1,2}:\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2,4}.*\d{1,2}:\d{2}|\(?\d+\s*(?:j|h|min|s|std|tage?)(?:\s*\d+\s*(?:h|min|s|std))*\)?)$/i;
-  let auction=null, buy=null, bids=null, delivery=null, fee=null, state=null, end=null;
+  let auction=null, buy=null, bids=null, delivery=null, pickup=null, fee=null, state=null, end=null;
   for(let i=0;i<lines.length;i++){
     const line=lines[i];
     // Split a combined line only if its suffix has a recognised price label.
@@ -49,7 +49,14 @@ function fields(card) {
     if(m && /\d/.test(m[1])){bids=Number(m[1].replace(/['’\s]/g,''));auction=amount;}
     if(direct.test(label))buy=amount??money(label.replace(direct,'').replace(/^\s*:?\s*/,''));
     if(condition.test(line))state=line;
-    if(shipping.test(line)){
+    const transport=line.replace(/\s*\/\s*$/,'').trim();
+    const displayed=transport.match(/^(.+?)\s+Livraison$/i);
+    if(/^Retrait à\s+\d{4},\s*.+$/i.test(transport)){
+      pickup=transport;
+    }else if(displayed && money(displayed[1])!==null){
+      delivery=transport;
+      fee=money(displayed[1]);
+    }else if(shipping.test(line)){
       delivery=line;
       const raw=line.replace(shipping,'').replace(/^[\s:]+/,'');
       fee=/^(?:gratuite?|kostenlos|gratuit[ao]|free)$/i.test(raw)?0:money(raw);
@@ -64,7 +71,7 @@ function fields(card) {
   return {id:card.id, url:card.url, photo_url:photoUrl(card.photo), title_raw:title, title_source:expanded||(!source&&title)?'image_alt':source?'text':null,
     title_truncated:title?ellipsis.test(title):null, title_clipped:!!card.clipped, title_displayed:source,
     price_chf:auction??buy, auction_price_chf:auction, buy_now_chf:buy, bid_count:bids,
-    condition_raw:state, shipping_raw:delivery, shipping_chf:fee, end_raw:end, end_datetime:card.time||null,
+    condition_raw:state, shipping_raw:delivery, pickup_raw:pickup, shipping_chf:fee, end_raw:end, end_datetime:card.time||null,
     card_text_raw:text};
 }
 
@@ -93,7 +100,7 @@ function newCollection(report) {
         if(fresh.title_raw&&(!existing.title_raw||existing.title_truncated||!fresh.title_truncated)){
           for(const key of ['title_raw','title_source','title_truncated','title_displayed','title_clipped'])existing[key]=fresh[key];
         }
-        for(const key of ['auction_price_chf','buy_now_chf','bid_count','condition_raw','shipping_raw','shipping_chf','end_raw','end_datetime']){
+        for(const key of ['auction_price_chf','buy_now_chf','bid_count','condition_raw','shipping_raw','pickup_raw','shipping_chf','end_raw','end_datetime']){
           if(fresh[key]!=null)existing[key]=fresh[key];
         }
         existing.price_chf=existing.auction_price_chf??existing.buy_now_chf;

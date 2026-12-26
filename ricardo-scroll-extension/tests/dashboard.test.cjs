@@ -1,11 +1,17 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const vm=require('node:vm');const fs=require('node:fs');const path=require('node:path');
 const source=['navigation.js','collection.js','dashboard.js'].map(f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8')).join('\n');
-async function setup({challenge=false,stop=false,layoutFailure=false,layoutChallenge=false,lag=0,long=false}={}){
+async function setup({challenge=false,stop=false,layoutFailure=false,layoutChallenge=false,lag=0,long=false,waitMode=null,delays=0,delayReason="tab_loading",abortWait=false,manualAtStart=false,focus=[]}={}){
  let now=100000,tabUrl='',offset=0,report=null,scrollCalls=0,updates=[],layoutCalls=[];const tasks=[{name:'A',url:'https://ricardo.ch/fr/s/a/'},{name:'B',url:'https://ricardo.ch/fr/s/b/'}];class VirtualDate extends Date{constructor(...a){super(...(a.length?a:[now]));}static now(){return now;}}
  const nodes={};const node=()=>({textContent:'',style:{},value:'',children:[],replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},click(){}});
  const document={getElementById(id){if(!nodes[id])nodes[id]=node();return nodes[id];},createElement:node};document.getElementById('delay').value='10';document.getElementById('speed').value='300';
  let context;
- const chrome={tabs:{create:async({url})=>{tabUrl=url;return{id:1};},get:async()=>({id:1,url:tabUrl,status:'complete'}),update:async(id,{url})=>{if(url){tabUrl=url;offset=0;updates.push(url);}},onRemoved:{addListener(){}}},scripting:{executeScript:async({args})=>{const [mode]=args;
+ const chrome={tabs:{getCurrent:async()=>({id:2,active:true,windowId:4}),create:async({url})=>{tabUrl=url;return{id:1};},get:async()=>({id:1,url:tabUrl,active:true,windowId:4,status:'complete'}),update:async(id,{url,active})=>{if(active)focus.push(id);if(url){tabUrl=url;offset=0;updates.push(url);}},onRemoved:{addListener(){}}},scripting:{executeScript:async({args})=>{const [mode]=args;
+ if(mode==='scrollStart'&&manualAtStart)return [{result:{state:'manual'}}];
+ if(mode===waitMode && updates.length===2 && delays-->0){
+   if(abortWait)nodes.stop.onclick();
+   if(delayReason==='script_failed')throw new Error('temporary failure');
+   return [{result:{state:'waiting',reason:delayReason}}];
+ }
  if(mode==='layout'){layoutCalls.push(args[1]);return [{result:{state:layoutChallenge?'manual':layoutFailure?'unavailable':'requested'}}];}
  if(mode==='layoutCheck')return [{result:{state:'confirmed'}}];
  if(mode==='saved')return [{result:{state:'saved',entries:tasks}}];if(mode==='results')return [{result:{state:'results'}}];if(mode==='scrollStart'){offset=0;return [{result:{state:'ready',cards:[{id:'1234567890',url:'https://ricardo.ch/fr/a/outil-1234567890/',title:'Outil 18V',text:'Outil 18V\n20.00\n(1 enchère)'}]}}];}
@@ -54,4 +60,37 @@ test('400 ms injected script cost does not reduce target distance over 10 s',asy
    assert.equal(search.actual_px_s,300);
    assert.equal(search.end_reason,'duration_limit');
  }
+});
+test('a brief reload after layout confirmation is retried without reopening the search',async()=>{
+ const focus=[];
+ const {report,updates,layoutCalls}=await setup({waitMode:'scrollStart',delays:2,focus});
+ assert.equal(report.completed,2);
+ assert.equal(updates.length,2);assert.equal(layoutCalls.length,2);
+ assert.equal(report.searches[1].read_delays.length,2);
+ assert.equal(report.searches[1].read_delays[0].reason,'tab_loading');
+ assert.deepEqual(focus,[1,2]);
+});
+test('transient failures mid-scroll and at final read recover',async()=>{
+ for(const waitMode of ['scroll','snapshot']){
+   const {report}=await setup({waitMode,delays:1,delayReason:'script_failed'});
+   assert.equal(report.completed,2);
+   assert.equal(report.searches[1].read_delays[0].reason,'script_failed');
+ }
+});
+test('persistent failure times out with diagnostic and retains previous articles',async()=>{
+ const {report}=await setup({waitMode:'scrollStart',delays:100,delayReason:'no_marker'});
+ assert.equal(report.completed,1);assert.equal(report.articles.length,1);
+ assert.equal(report.searches[1].read_delays.length,17);
+ assert.match(report.error,/scrollStart.*repères Ricardo absents/);
+ assert.equal(report.status,'Interrompue');
+});
+test('stop interrupts retry and manual verification never retries',async()=>{
+ const {report}=await setup({waitMode:'scrollStart',delays:8,abortWait:true});
+ assert.equal(report.status,'Arrêt manuel');
+ const focus=[];
+ const manual=await setup({manualAtStart:true,focus});
+ assert.equal(manual.updates.length,1);
+ assert.equal(manual.report.searches[0].read_delays,undefined);
+ assert.match(manual.report.error,/vérification humaine/);
+ assert.deepEqual(focus,[1]);
 });

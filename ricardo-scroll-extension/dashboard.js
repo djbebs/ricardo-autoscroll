@@ -17,8 +17,40 @@ async function focusRicardo(){const tab=await getTab();await chrome.windows.upda
 async function openSaved(g){guard(g);if(tabId!==null){try{const t=await getTab();if(t.url&&isSaved(t.url))return;if(t.url&&isSearch(t.url)){const r=await inspect('results',g,t.url);guard(g);if(r.state==='results'){await chrome.tabs.update(tabId,{url:SAVED});await sleep(800);return;}throw Error('Page Ricardo non confirmée. Vérifie-la manuellement avant de relancer.');}throw Error('Vérifie l’onglet Ricardo avant de relancer.');}catch(e){guard(g);if(tabId!==null)throw e;}}
  const tab=await chrome.tabs.create({url:SAVED,active:false});tabId=tab.id;render();guard(g);
 }
-async function inspect(mode,g,expected=null,step=0){guard(g);const tab=await getTab();guard(g);if(tab.status==='loading'||!tab.url)return {state:'waiting'};if(!isRicardo(tab.url))return {state:'manual'};if(expected&&!matchesSearch(expected,tab.url)&&isSearch(tab.url))return {state:'unexpected'};
- try{const [{result}]=await chrome.scripting.executeScript({target:{tabId},func:inspectPage,args:[mode,step,expected,session?.layout||null]});guard(g);return result||{state:'waiting'};}catch(e){guard(g);return {state:'waiting'};}}
+async function inspect(mode,g,expected=null,step=0){guard(g);const tab=await getTab();guard(g);if(tab.status==='loading'||!tab.url)return {state:'waiting',reason:'tab_loading'};if(!isRicardo(tab.url))return {state:'manual'};if(expected&&!matchesSearch(expected,tab.url)&&isSearch(tab.url))return {state:'unexpected'};
+ try{const [{result}]=await chrome.scripting.executeScript({target:{tabId},func:inspectPage,args:[mode,step,expected,session?.layout||null]});guard(g);return result||{state:'waiting',reason:'no_result'};}
+ catch(e){guard(g);return {state:'waiting',reason:'script_failed',detail:['TypeError','ReferenceError','RangeError'].includes(e.name)?e.name:'Error'};}}
+const waitLabels={
+ tab_loading:'onglet en chargement',no_result:'aucune réponse de la page',
+ script_failed:'lecture de la page impossible',no_marker:'repères Ricardo absents',
+ no_root:'page en construction',no_viewport:'zone de défilement indisponible',
+ not_at_top:'retour en haut incomplet',waiting:'page en attente'
+};
+async function readStep(mode,expectedState,g,url,record,step=0){
+ const deadline=Date.now()+12000;
+ let retries=0;
+ while(true){
+   const r=await inspect(mode,g,url,step);
+   guard(g);
+   if(r.state===expectedState){
+     if(retries)event(record.name+' · lecture rétablie après '+retries+' tentative(s) supplémentaire(s)');
+     return r;
+   }
+   if(r.state!=='waiting')throw stateError(r.state);
+   const reason=r.reason||'waiting';
+   const label=waitLabels[reason]||waitLabels.waiting;
+   const issue={at:iso(),phase:mode,reason,detail:r.detail||null};
+   (record.read_delays??=[]).push(issue);
+   if(!retries)event(record.name+' · '+mode+' · '+label);
+   if(Date.now()>=deadline||retries>=16){
+     throw Error(record.name+' · '+mode+' · '+label+' après plusieurs essais. Les annonces déjà lues sont conservées.');
+   }
+   status(record.name+' · '+label+' · nouvel essai automatique…');
+   retries++;
+   await sleep(750);
+ }
+}
+
 function stateError(state){if(state==='manual')return Error('Connexion ou vérification humaine détectée. Termine-la dans Ricardo, puis relance la détection.');if(state==='unexpected')return Error('Page inattendue. Parcours arrêté.');return Error('Page de résultats non confirmée. Parcours arrêté.');}
 async function waitFor(mode,g,expected=null){let last=null, stable=0,lastFingerprint='';const deadline=Date.now()+20000;
  while(Date.now()<deadline){guard(g);last=await inspect(mode,g,expected);if(last.state==='manual'||last.state==='unexpected')throw stateError(last.state);if(mode==='results'&&last.state==='results')return last;if(mode==='saved'&&last.state==='saved'){const fingerprint=JSON.stringify(last.entries);stable=fingerprint===lastFingerprint?stable+1:0;lastFingerprint=fingerprint;if(stable>=2)return last;}else{stable=0;lastFingerprint='';}await sleep(750);}
@@ -60,8 +92,7 @@ function updateInventory(sample,record,index){
   record.title_elements_max=Math.max(record.title_elements_max||0,sample.wrapped||0);
 }
 async function scrollSearch(entry,record,url,g,index){
-  const reset=await inspect('scrollStart',g,url);
-  if(reset.state!=='ready')throw stateError(reset.state);
+  const reset=await readStep('scrollStart','ready',g,url,record);
   updateInventory(reset,record,index);
   const start=Date.now(),deadline=start+session.duration_s*1000;
   let stableBottom=0,lastHeight=null,stalled=0;
@@ -73,8 +104,7 @@ async function scrollSearch(entry,record,url,g,index){
       const tick=Math.floor((Date.now()-start)/1000);
       const target=Math.min(session.duration_s,tick+1)*session.speed_px_s;
       const step=Math.min(700,Math.max(1,Math.round(target-record.distance_px)));
-      const r=await inspect('scroll',g,url,step);
-      if(r.state!=='scrolled')throw stateError(r.state);
+      const r=await readStep('scroll','scrolled',g,url,record,step);
       updateInventory(r,record,index);
       record.steps++;
       const moved=Math.max(0,r.after-r.before);
@@ -99,8 +129,7 @@ async function scrollSearch(entry,record,url,g,index){
     guard(g);
     record.end_reason ||= 'duration_limit';
     // One final read, including cards rendered after the last scroll.
-    const last=await inspect('snapshot',g,url);
-    if(last.state!=='snapshot')throw stateError(last.state);
+    const last=await readStep('snapshot','snapshot',g,url,record);
     updateInventory(last,record,index);
     if(!record.article_count)event(`${entry.name} · aucune annonce reconnue sur la page`);
   }finally{
@@ -128,7 +157,7 @@ function preview(){
     info.textContent=[a.id,a.title_truncated?'Titre possiblement tronqué':'',
       a.auction_price_chf!=null?`Enchère ${a.auction_price_chf.toFixed(2)} CHF (${a.bid_count??'?'})`:'',
       a.buy_now_chf!=null?`Achat direct ${a.buy_now_chf.toFixed(2)} CHF`:'',
-      a.price_chf==null?'Prix non reconnu':'',a.condition_raw,a.shipping_raw,a.end_raw,
+      a.price_chf==null?'Prix non reconnu':'',a.condition_raw,a.shipping_raw,a.pickup_raw,a.end_raw,
       a.search_indexes.map(i=>lastReport.searches[i-1]?.name).join(', ')].filter(Boolean).join(' · ');
     const photo=document.createElement('div');photo.className='photo';
     const src=photoUrl(a.photo_url);
@@ -170,21 +199,36 @@ async function start(){
  if(running||detecting||!entries.length)return;
  // Refresh a completed batch before rerunning, without reusing stale favourite URLs.
  if(opened>0){await detect();if(!entries.length||cancelled||running||detecting)return;}
- running=true;cancelled=false;const g=++generation;opened=0;completed=0;entries.forEach(e=>{e.state='En attente';e.layoutWarning=false;});session={version:'0.5.0',batch_id:'RS-'+iso().replace(/[^0-9]/g,''),currency:'CHF',scope:'rendered_results_current_page',layout:$('layout').value==='grid'?'grid':'list',started_at:iso(),ended_at:null,duration_s:Number($('delay').value),speed_px_s:Number($('speed').value),total:entries.length,opened:0,completed:0,status:'En cours',searches:entries.map(e=>({name:e.name,status:'En attente',opened_at:null,scroll_started_at:null,scroll_elapsed_s:0,steps:0,article_count:0,distance_px:0,end_reason:null})),events:[]};
+ running=true;cancelled=false;const g=++generation;opened=0;completed=0;entries.forEach(e=>{e.state='En attente';e.layoutWarning=false;});session={version:'0.5.1',batch_id:'RS-'+iso().replace(/[^0-9]/g,''),currency:'CHF',scope:'rendered_results_current_page',layout:$('layout').value==='grid'?'grid':'list',started_at:iso(),ended_at:null,duration_s:Number($('delay').value),speed_px_s:Number($('speed').value),total:entries.length,opened:0,completed:0,status:'En cours',searches:entries.map(e=>({name:e.name,status:'En attente',opened_at:null,scroll_started_at:null,scroll_elapsed_s:0,steps:0,article_count:0,distance_px:0,end_reason:null})),events:[]};
  inventory=newCollection(session);
  $('unique').textContent='0';$('duplicates').textContent='0';
  $('browser').hidden=true;$('reportTitle').textContent='Collecte en cours';
  $('quality').textContent='';$('summary').textContent='';
+ let returnId=null;
  render();event(`Début de session : ${entries.length} recherches`);try{
  const first=await getTab();if(!isSaved(first.url))throw Error('Clique sur Détecter mes recherches avant un nouveau parcours.');
  const initial=await inspect('saved',g);if(initial.state!=='saved')throw stateError(initial.state);
  if(initial.entries.length!==entries.length||initial.entries.some((row,i)=>row.name!==entries[i].name||safeSearch(row.url)!==entries[i].url))
    throw Error('Tes favoris ont changé. Relance la détection.');
+ // A background tab can leave deferred images unloaded for the entire run.
+ const dashboard=await chrome.tabs.getCurrent();
+ guard(g);
+ if(dashboard?.active && first.windowId===dashboard.windowId){
+   returnId=dashboard.id;
+   await chrome.tabs.update(tabId,{active:true});
+   event('Onglet Ricardo au premier plan pour charger les photos.');
+ }
  for(let i=0;i<entries.length;i++){guard(g);const entry=entries[i],record=session.searches[i];const url=safeSearch(entry.url);if(!url)throw Error('Adresse de recherche non reconnue.');entry.state='Ouverture…';record.status='Ouverture';render();event(`Ouverture ${i+1}/${entries.length} : ${entry.name}`);status(`Ouverture ${i+1}/${entries.length} : ${entry.name}`);await chrome.tabs.update(tabId,{url});await sleep(800);await waitFor('results',g,url);guard(g);record.opened_at=iso();record.status='Défilement';opened++;await chooseLayout(entry,record,url,g);guard(g);await scrollSearch(entry,record,url,g,i);guard(g);completed++;record.status='Terminée';entry.state=record.end_reason==='page_end'?'Fin de page':record.end_reason==='already_at_bottom'?'Déjà en bas / page courte':'Durée atteinte';entry.state+=` · ${record.article_count} annonces · ${Math.round(record.distance_px)} px`;event(`${entry.name} : ${entry.state}, ${record.scroll_elapsed_s} s`);render();}
  session.status=session.searches.some(r=>r.article_count===0)?'À vérifier':'Terminée';
  const confirmed=session.searches.filter(r=>r.layout_status==='confirmed').length;
  status(`Parcours terminé · ${completed}/${entries.length} recherches parcourues. ${session.layout==='list'?'Liste horizontale':'Vue en tuiles'} confirmée sur ${confirmed}/${entries.length}. ${session.status==="À vérifier"?"Au moins une recherche sans annonce reconnue.":""}`);
- }catch(e){const message=String(e.message||e);session.status=cancelled?'Arrêt manuel':'Interrompue';session.error=message;event(message);status(`${completed}/${entries.length} parcourues. ${message}`);const idx=session.searches.findIndex(r=>['Ouverture','Défilement'].includes(r.status));if(idx>=0){session.searches[idx].status='Interrompue';session.searches[idx].end_reason=cancelled?'manual_stop':'error';entries[idx].state='Interrompue';}}finally{inventory.finish();inventory=null;session.ended_at=iso();session.opened=opened;session.completed=completed;event(`Fin de session : ${session.status}`);running=false;const finished=session;session=null;showReport(finished);try{await chrome.storage.local.set({lastScrollReport:finished});}catch{status('Sauvegarde locale impossible. Télécharge le JSON maintenant.');}render();}}
+ }catch(e){const message=String(e.message||e);session.status=cancelled?'Arrêt manuel':'Interrompue';session.error=message;event(message);status(`${completed}/${entries.length} parcourues. ${message}`);const idx=session.searches.findIndex(r=>['Ouverture','Défilement'].includes(r.status));if(idx>=0){session.searches[idx].status='Interrompue';session.searches[idx].end_reason=cancelled?'manual_stop':'error';entries[idx].state='Interrompue';}}finally{inventory.finish();inventory=null;session.ended_at=iso();session.opened=opened;session.completed=completed;event(`Fin de session : ${session.status}`);if(returnId!=null && tabId!==null && !cancelled && session.status!=='Interrompue'){
+   try{
+     const current=await chrome.tabs.get(tabId);
+     if(current.active&&isSearch(current.url))await chrome.tabs.update(returnId,{active:true});
+   }catch{/* The user may have closed or moved the tab. */}
+ }
+ running=false;const finished=session;session=null;showReport(finished);try{await chrome.storage.local.set({lastScrollReport:finished});}catch{status('Sauvegarde locale impossible. Télécharge le JSON maintenant.');}render();}}
 $('detect').onclick=detect;$('start').onclick=start;$('stop').onclick=()=>{cancelled=true;generation++;status('Arrêt demandé. Aucune autre recherche ne sera ouverte.');};$('view').onclick=()=>focusRicardo().catch(e=>status(e.message));$('download').onclick=()=>{if(!lastReport)return;const url=URL.createObjectURL(new Blob([JSON.stringify(lastReport,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`Ricardo-Scroll-${lastReport.version}-${lastReport.started_at.replace(/[:.]/g,'-')}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 chrome.tabs.onRemoved.addListener(id=>{if(id===tabId){tabId=null;cancelled=true;generation++;status('Onglet Ricardo fermé. Parcours arrêté.');render();}});
-render();(async()=>{try{const {lastScrollReport}=await chrome.storage.local.get('lastScrollReport');if(['0.4.0','0.4.1','0.5.0'].includes(lastScrollReport?.version))showReport(lastScrollReport);}catch{}await detect();})();
+render();(async()=>{try{const {lastScrollReport}=await chrome.storage.local.get('lastScrollReport');if(['0.4.0','0.4.1','0.5.0','0.5.1'].includes(lastScrollReport?.version))showReport(lastScrollReport);}catch{}await detect();})();

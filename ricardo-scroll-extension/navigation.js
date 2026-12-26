@@ -17,7 +17,7 @@ function inspectPage(mode,step=0,expected=null,view=null){
    if(!/^\/(fr|de|it|en)\/s(?:\/|$)/.test(path))return {state:'unexpected'};
    // Require a normal search-page marker before any interaction or capture.
    const hasMarker=[...document.querySelectorAll('button,a,[role="button"],h1,h2,label')].some(el=>visible(el)&&/^(enregistrer la recherche|recherche enregistree|suche merken|suche speichern|save search|salva ricerca|recherche avancee|erweiterte suche|advanced search|prix|preis|price|prezzo)$/.test(norm(el.innerText||el.textContent||el.getAttribute('aria-label'))));
-   if(!hasMarker)return {state:'waiting'};
+   if(!hasMarker)return {state:'waiting',reason:'no_marker'};
    if(mode==='results')return {state:'results'};
    // Validate the exact search again in the target document; no scroll on a changed route.
    const target=official(expected), actual=official(location.href);
@@ -102,13 +102,13 @@ function inspectPage(mode,step=0,expected=null,view=null){
    const amount=Number(step);
    if(mode==='scroll'&&(!Number.isFinite(amount)||amount<1||amount>700))return {state:'unexpected'};
    const root=document.scrollingElement;
-   if(!root)return {state:'waiting'};
+   if(!root)return {state:'waiting',reason:'no_root'};
    const before=root.scrollTop, viewport=root.clientHeight, height=root.scrollHeight;
-   if(!Number.isFinite(before)||!Number.isFinite(viewport)||!Number.isFinite(height)||viewport<=0)return {state:'waiting'};
+   if(!Number.isFinite(before)||!Number.isFinite(viewport)||!Number.isFinite(height)||viewport<=0)return {state:'waiting',reason:'no_viewport'};
    // Only a bounded vertical scroll. No clicks, pagination, requests or persistent timers in Ricardo.
    const next=mode==='scrollStart'?0:Math.min(Math.max(0,height-viewport),before+amount);
    if(typeof root.scrollTo==='function')root.scrollTo({top:next,behavior:'instant'});else root.scrollTop=next;
-   if(mode==='scrollStart')return {...capture,state:Math.abs(root.scrollTop)<=3?'ready':'waiting'};
+   if(mode==='scrollStart')return Math.abs(root.scrollTop)<=3?{...capture,state:'ready'}:{state:'waiting',reason:'not_at_top'};
    const after=root.scrollTop;
    return {state:'scrolled',...capture,before,after,viewport,height:root.scrollHeight,bottom:after+viewport>=root.scrollHeight-3};
  }

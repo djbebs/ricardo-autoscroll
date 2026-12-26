@@ -81,3 +81,9 @@ test('later lazy-loaded photo is associated by article ID and retained until exp
  c.finish();assert.equal(report.articles.length,1);assert.equal(report.collection.with_photo,1);
  assert.equal(report.articles[0].photo_url,photo);
 });
+test('list mode with both a delivery fee and optional pickup address',()=>{
+ const a=fields(raw('1234567890','33.00\nAchat direct\n9.50 Livraison\u00a0/\u00a0\nRetrait à 1000, Lausanne'));
+ assert.equal(a.shipping_chf,9.5);assert.equal(a.pickup_raw,'Retrait à 1000, Lausanne');assert.equal(a.price_chf,33);
+ const b=fields(raw('1234567890','12.00\n(0 enchère)\nRetrait à 1000, Lausanne'));
+ assert.equal(b.shipping_chf,null);assert.equal(b.pickup_raw,'Retrait à 1000, Lausanne');
+});

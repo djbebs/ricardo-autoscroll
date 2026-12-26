@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Ricardo Scroll",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Défilement, collecte locale des annonces Ricardo et export JSON par recherche favorite.",
   "permissions": [
     "scripting",
@@ -15,6 +15,6 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Ricardo Scroll V0.5.0"
+    "default_title": "Ricardo Scroll V0.5.1"
   }
 }
