@@ -1,0 +1,2 @@
+# Ricardo Scroll 0.1
+Prototype local ordinateur (Node.js 20+), sans API. Depuis ce dossier : `npm install`, `npx playwright install chromium`, `npm start`, puis ouvrir http://127.0.0.1:8765. Se connecter dans la fenêtre Ricardo officielle puis cliquer sur le deuxième bouton. Session conservée localement dans .ricardo-session, à ne jamais partager. Aucun achat, aucune extraction. Sélecteurs français à valider sur une session réelle. Non testé sur Android; GitHub Pages seul ne peut pas exécuter le serveur.
