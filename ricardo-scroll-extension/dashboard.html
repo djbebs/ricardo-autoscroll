@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Ricardo Scroll V0.5.1</title>
+  <title>Ricardo Scroll V0.5.2</title>
   <link rel="stylesheet" href="dashboard.css">
 </head>
 <body><main>
-  <header><h1>Ricardo Scroll</h1><span>V0.5.1</span></header>
+  <header><h1>Ricardo Scroll</h1><span>V0.5.2</span></header>
   <section class="toolbar">
     <button id="detect">Détecter mes recherches</button><button id="view" disabled>Voir Ricardo</button>
   </section>
@@ -32,6 +32,11 @@
   <h2>Recherches favorites</h2><ol id="list"></ol>
   <section class="panel report">
     <div class="report-head"><h2 id="reportTitle">Dernière collecte</h2><button id="download" disabled>Télécharger JSON</button></div>
+    <aside id="interruption" role="alert" hidden>
+      <strong id="stopHeading"></strong>
+      <p id="stopReason"></p>
+      <p id="stopAction"></p>
+    </aside>
     <p id="summary">Aucune session effectuée.</p>
     <p id="quality"></p>
     <details><summary>Journal détaillé</summary><pre id="log"></pre></details>

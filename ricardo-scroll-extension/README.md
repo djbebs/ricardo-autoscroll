@@ -1,12 +1,20 @@
-# Ricardo Scroll V0.5.1
+# Ricardo Scroll V0.5.2
 
-Extension Chrome pour parcourir les recherches favorites et obtenir une liste d’annonces avec photos et liens. La V0.5.1 ne calcule pas encore la valeur de revente et ne classe pas les annonces par rentabilité.
+Extension Chrome pour parcourir les recherches favorites et obtenir une liste d’annonces avec photos et liens. La V0.5.2 ne calcule pas encore la valeur de revente et ne classe pas les annonces par rentabilité.
 
-## Mise à jour depuis V0.5 ou V0.4.1
+## Mise à jour depuis V0.5.1, V0.5 ou V0.4.1
 
 1. Ferme l’ancien tableau de bord. Décompresse le ZIP et copie tout le contenu de `ricardo-scroll-extension` dans le dossier déjà chargé par Chrome. Remplace les fichiers existants.
-2. Dans `chrome://extensions/`, clique sur la flèche circulaire de Ricardo Scroll. Vérifie que Chrome indique 0.5.1. Pour une première installation, active le mode développeur puis sélectionne le dossier contenant `manifest.json` avec « Charger l’extension non empaquetée ».
+2. Dans `chrome://extensions/`, clique sur la flèche circulaire de Ricardo Scroll. Vérifie que Chrome indique 0.5.2. Pour une première installation, active le mode développeur puis sélectionne le dossier contenant `manifest.json` avec « Charger l’extension non empaquetée ».
 3. Clique sur R dans ton profil Chrome connecté à Ricardo. La détection des recherches est automatique. Clique sur **Démarrer la collecte** et garde le tableau de bord ouvert.
+
+## Comprendre une interruption
+
+Le motif apparaît sous la recherche concernée et dans le rapport, avec le nombre d’annonces conservées et la prochaine action. Le rapport conserve ce message après réouverture tant qu’il reste dans ce profil Chrome. Le rapport précédent est identifié par sa version. Une nouvelle collecte remplace le précédent rapport.
+
+Chrome peut encore signaler un chargement quand une liste est déjà lisible. La V0.5.2 permet de lire une recherche en chargement si l’adresse attendue correspond, si aucune navigation n’est en attente et si le document présente les repères de résultats. Elle conserve les contrôles de sécurité et reste arrêtée devant une vérification humaine. Le journal distingue désormais l’absence d’adresse d’une navigation en attente. La V0.5.1 les regroupait avec le chargement.
+
+Dans l’export, chaque recherche interrompue indique le motif dans `error`, la phase dans `error_phase` et le code dans `error_code`. Pour une lecture expirée, `wait_s` mesure l’attente effective. Le compteur `reads_while_loading` indique les lectures réussies durant un chargement, quand il y en a.
 
 ## Utilisation
 

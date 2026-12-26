@@ -1,11 +1,11 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const vm=require('node:vm');const fs=require('node:fs');const path=require('node:path');
 const source=['navigation.js','collection.js','dashboard.js'].map(f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8')).join('\n');
-async function setup({challenge=false,stop=false,layoutFailure=false,layoutChallenge=false,lag=0,long=false,waitMode=null,delays=0,delayReason="tab_loading",abortWait=false,manualAtStart=false,focus=[]}={}){
+async function setup({challenge=false,stop=false,layoutFailure=false,layoutChallenge=false,lag=0,long=false,waitMode=null,delays=0,delayReason="tab_loading",abortWait=false,manualAtStart=false,focus=[],loading=false,pending=false,missingUrl=false,stored=null,stopOnClose=false}={}){
  let now=100000,tabUrl='',offset=0,report=null,scrollCalls=0,updates=[],layoutCalls=[];const tasks=[{name:'A',url:'https://ricardo.ch/fr/s/a/'},{name:'B',url:'https://ricardo.ch/fr/s/b/'}];class VirtualDate extends Date{constructor(...a){super(...(a.length?a:[now]));}static now(){return now;}}
  const nodes={};const node=()=>({textContent:'',style:{},value:'',children:[],replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},click(){}});
  const document={getElementById(id){if(!nodes[id])nodes[id]=node();return nodes[id];},createElement:node};document.getElementById('delay').value='10';document.getElementById('speed').value='300';
  let context;
- const chrome={tabs:{getCurrent:async()=>({id:2,active:true,windowId:4}),create:async({url})=>{tabUrl=url;return{id:1};},get:async()=>({id:1,url:tabUrl,active:true,windowId:4,status:'complete'}),update:async(id,{url,active})=>{if(active)focus.push(id);if(url){tabUrl=url;offset=0;updates.push(url);}},onRemoved:{addListener(){}}},scripting:{executeScript:async({args})=>{const [mode]=args;
+ const chrome={tabs:{getCurrent:async()=>({id:2,active:true,windowId:4}),create:async({url})=>{tabUrl=url;return{id:1};},get:async()=>({id:1,url:missingUrl&&scrollCalls?undefined:tabUrl,active:true,windowId:4,status:loading&&scrollCalls?'loading':'complete',pendingUrl:pending&&scrollCalls?'https://ricardo.ch/fr/s/other/':undefined}),update:async(id,{url,active})=>{if(active)focus.push(id);if(url){tabUrl=url;offset=0;updates.push(url);}},onRemoved:{addListener(fn){this.close=fn;}}},scripting:{executeScript:async({args})=>{const [mode]=args;
  if(mode==='scrollStart'&&manualAtStart)return [{result:{state:'manual'}}];
  if(mode===waitMode && updates.length===2 && delays-->0){
    if(abortWait)nodes.stop.onclick();
@@ -15,8 +15,8 @@ async function setup({challenge=false,stop=false,layoutFailure=false,layoutChall
  if(mode==='layout'){layoutCalls.push(args[1]);return [{result:{state:layoutChallenge?'manual':layoutFailure?'unavailable':'requested'}}];}
  if(mode==='layoutCheck')return [{result:{state:'confirmed'}}];
  if(mode==='saved')return [{result:{state:'saved',entries:tasks}}];if(mode==='results')return [{result:{state:'results'}}];if(mode==='scrollStart'){offset=0;return [{result:{state:'ready',cards:[{id:'1234567890',url:'https://ricardo.ch/fr/a/outil-1234567890/',title:'Outil 18V',text:'Outil 18V\n20.00\n(1 enchère)'}]}}];}
- if(mode==='snapshot')return [{result:{state:'snapshot',cards:[]}}];if(mode==='scroll'){scrollCalls++;if(challenge&&scrollCalls===2)return [{result:{state:'manual'}}];now+=lag;const before=offset;offset=Math.min(long?10000:600,offset+args[1]);if(stop&&scrollCalls===1)nodes.stop.onclick();return [{result:{state:'scrolled',before,after:offset,viewport:400,height:1000,bottom:!long&&offset===600}}];}throw Error('Unexpected mode');}},storage:{local:{get:async()=>({}),set:async({lastScrollReport})=>{report=lastScrollReport;}}}};
- context=vm.createContext({document,chrome,URL,Date:VirtualDate,setTimeout:(fn,ms)=>{now+=ms;queueMicrotask(fn);},console});vm.runInContext(source,context);for(let i=0;i<100&&nodes.start.disabled;i++)await new Promise(setImmediate);assert.equal(nodes.total.textContent,2);assert.equal(nodes.start.disabled,false);await nodes.start.onclick();return {report,updates,scrollCalls,layoutCalls};
+ if(mode==='snapshot')return [{result:{state:'snapshot',cards:[]}}];if(mode==='scroll'){scrollCalls++;if(challenge&&scrollCalls===2)return [{result:{state:'manual'}}];now+=lag;const before=offset;offset=Math.min(long?10000:600,offset+args[1]);if(stopOnClose&&scrollCalls===1)chrome.tabs.onRemoved.close(1);if(stop&&scrollCalls===1)nodes.stop.onclick();return [{result:{state:'scrolled',before,after:offset,viewport:400,height:1000,bottom:!long&&offset===600}}];}throw Error('Unexpected mode');}},storage:{local:{get:async()=>({lastScrollReport:stored}),set:async({lastScrollReport})=>{report=lastScrollReport;}}}};
+ context=vm.createContext({document,chrome,URL,Date:VirtualDate,setTimeout:(fn,ms)=>{now+=ms;queueMicrotask(fn);},console});vm.runInContext(source,context);for(let i=0;i<100&&nodes.start.disabled;i++)await new Promise(setImmediate);assert.equal(nodes.total.textContent,2);assert.equal(nodes.start.disabled,false);if(!stored)await nodes.start.onclick();return {report,updates,scrollCalls,layoutCalls,nodes};
 }
 test('controller opens and scrolls every detected search, including final search',async()=>{const {report,updates}=await setup();assert.equal(updates.length,2);assert.equal(report.completed,2);assert.equal(report.opened,2);assert.equal(report.status,'Terminée');assert.equal(report.searches[0].distance_px,600);assert.equal(report.searches[1].distance_px,600);assert.equal(report.searches[1].end_reason,'page_end');});
 test('controller stops at challenge without opening next search',async()=>{const {report,updates}=await setup({challenge:true});assert.equal(updates.length,1);assert.equal(report.opened,1);assert.equal(report.completed,0);assert.equal(report.status,'Interrompue');assert.match(report.error,/vérification humaine/);});
@@ -81,7 +81,9 @@ test('persistent failure times out with diagnostic and retains previous articles
  const {report}=await setup({waitMode:'scrollStart',delays:100,delayReason:'no_marker'});
  assert.equal(report.completed,1);assert.equal(report.articles.length,1);
  assert.equal(report.searches[1].read_delays.length,17);
- assert.match(report.error,/scrollStart.*repères Ricardo absents/);
+ assert.match(report.error,/début du défilement.*repères Ricardo absents/);
+ assert.equal(report.searches[1].error_phase,'scrollStart');
+ assert.equal(report.searches[1].error_code,'no_marker');
  assert.equal(report.status,'Interrompue');
 });
 test('stop interrupts retry and manual verification never retries',async()=>{
@@ -93,4 +95,49 @@ test('stop interrupts retry and manual verification never retries',async()=>{
  assert.equal(manual.report.searches[0].read_delays,undefined);
  assert.match(manual.report.error,/vérification humaine/);
  assert.deepEqual(focus,[1]);
+});
+test('Chrome loading on an already readable search does not block the next scroll',async()=>{
+ const {report,nodes}=await setup({loading:true});
+ assert.equal(report.completed,2);
+ assert.ok(report.searches[0].reads_while_loading>0);
+ assert.equal(nodes.interruption.hidden,true);
+ assert.equal(report.searches[0].read_delays,undefined);
+});
+test('uncommitted navigation and absent URL block scrolling and explain the stop',async()=>{
+ for(const [options,code,label] of [[{pending:true},'navigation',/changement de page/],[{missingUrl:true},'no_url',/adresse de l’onglet/]]){
+   const {report,nodes,scrollCalls}=await setup(options);
+   assert.equal(scrollCalls,1);assert.equal(report.searches[0].error_code,code);
+   assert.equal(report.searches[0].wait_s,12);
+   assert.equal(nodes.interruption.hidden,false);
+   assert.match(nodes.stopHeading.textContent,/interrompue · A/);
+   assert.match(nodes.stopReason.textContent,label);
+   assert.match(nodes.list.children[0].children[2].textContent,label);
+   assert.match(nodes.stopAction.textContent,/1 annonce conservée/);
+   const restored=await setup({stored:report});
+   assert.equal(restored.nodes.stopReason.textContent,nodes.stopReason.textContent);
+ }
+});
+test('0.5.1 loading interruption stays readable after restoring and detecting favourites',async()=>{
+ const {report}=await setup({waitMode:'scroll',delays:100});
+ report.version='0.5.1';
+ report.error='B · scroll · onglet en chargement après plusieurs essais. Les annonces déjà lues sont conservées.';
+ delete report.searches[1].error;
+ const {nodes}=await setup({stored:report});
+ assert.match(nodes.stopReason.textContent,/signalait un chargement/);
+ assert.match(nodes.stopHeading.textContent,/· B/);
+ assert.equal(nodes.interruption.hidden,false);
+});
+test('human verification is still detected on a loading tab, with the reason shown',async()=>{
+ const {nodes,scrollCalls,report}=await setup({loading:true,challenge:true});
+ assert.equal(scrollCalls,2);assert.equal(report.completed,0);
+ assert.match(nodes.stopReason.textContent,/vérification humaine/);
+ assert.match(nodes.stopAction.textContent,/Termine la vérification/);
+});
+test('closing Ricardo is distinguished from pressing Stop',async()=>{
+ const closed=await setup({stopOnClose:true});
+ assert.match(closed.nodes.stopReason.textContent,/fermé/);
+ assert.equal(closed.report.searches[0].error_code,'tab_closed');
+ const manual=await setup({stop:true});
+ assert.equal(manual.nodes.stopHeading.textContent,'Arrêt manuel · A');
+ assert.match(manual.nodes.stopReason.textContent,/demandé/);
 });

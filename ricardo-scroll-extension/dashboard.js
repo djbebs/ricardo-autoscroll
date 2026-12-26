@@ -9,7 +9,14 @@ function event(message){if(session){session.events.push({at:iso(),message});$('l
 function render(){
  $('total').textContent=entries.length;$('opened').textContent=opened;$('progress').textContent=`${completed} / ${entries.length}`;$('bar').style.width=(entries.length?100*completed/entries.length:0)+'%';
  $('detect').disabled=running||detecting;$('start').disabled=running||detecting||!entries.length;$('stop').disabled=!running&&!detecting;$('view').disabled=tabId===null;$('delay').disabled=running;$('speed').disabled=running;$('layout').disabled=running;$('download').disabled=running||!lastReport;
- $('list').replaceChildren(...entries.map(item=>{const li=document.createElement('li');const text=document.createElement('span');text.textContent=item.name;const state=document.createElement('span');state.textContent=(item.layoutWarning?'Vue non confirmée · ':'')+(item.state||'En attente');li.append(text,state);return li;}));
+ $('list').replaceChildren(...entries.map(item=>{const li=document.createElement('li');const text=document.createElement('span');text.textContent=item.name;const state=document.createElement('span');state.textContent=(item.layoutWarning?'Vue non confirmée · ':'')+(item.state||'En attente');li.append(text,state);
+   if(item.failure){
+     li.className='failed';
+     const note=document.createElement('div');
+     note.className='reason';note.textContent=item.failure;
+     li.append(note);
+   }
+   return li;}));
 }
 function guard(g){if(cancelled||g!==generation)throw Error('Arrêt demandé.');}
 async function getTab(){if(tabId===null)throw Error('Onglet Ricardo fermé.');try{return await chrome.tabs.get(tabId);}catch{tabId=null;throw Error('Onglet Ricardo fermé.');}}
@@ -17,22 +24,49 @@ async function focusRicardo(){const tab=await getTab();await chrome.windows.upda
 async function openSaved(g){guard(g);if(tabId!==null){try{const t=await getTab();if(t.url&&isSaved(t.url))return;if(t.url&&isSearch(t.url)){const r=await inspect('results',g,t.url);guard(g);if(r.state==='results'){await chrome.tabs.update(tabId,{url:SAVED});await sleep(800);return;}throw Error('Page Ricardo non confirmée. Vérifie-la manuellement avant de relancer.');}throw Error('Vérifie l’onglet Ricardo avant de relancer.');}catch(e){guard(g);if(tabId!==null)throw e;}}
  const tab=await chrome.tabs.create({url:SAVED,active:false});tabId=tab.id;render();guard(g);
 }
-async function inspect(mode,g,expected=null,step=0){guard(g);const tab=await getTab();guard(g);if(tab.status==='loading'||!tab.url)return {state:'waiting',reason:'tab_loading'};if(!isRicardo(tab.url))return {state:'manual'};if(expected&&!matchesSearch(expected,tab.url)&&isSearch(tab.url))return {state:'unexpected'};
- try{const [{result}]=await chrome.scripting.executeScript({target:{tabId},func:inspectPage,args:[mode,step,expected,session?.layout||null]});guard(g);return result||{state:'waiting',reason:'no_result'};}
- catch(e){guard(g);return {state:'waiting',reason:'script_failed',detail:['TypeError','ReferenceError','RangeError'].includes(e.name)?e.name:'Error'};}}
+async function inspect(mode,g,expected=null,step=0){
+ guard(g);
+ const tab=await getTab();
+ guard(g);
+ if(!tab.url)return {state:'waiting',reason:'no_url'};
+ // During navigation the committed page may still be the previous search.
+ // Only read a loading result if it is already the requested document.
+ const loading=tab.status==='loading';
+ if(tab.pendingUrl)return {state:'waiting',reason:'navigation'};
+ if(!isRicardo(tab.url))return {state:'manual'};
+ if(loading && (!expected || !matchesSearch(expected,tab.url)))
+   return {state:'waiting',reason:'tab_loading'};
+ if(expected && !matchesSearch(expected,tab.url) && isSearch(tab.url))return {state:'unexpected'};
+ try{
+   // inspectPage checks the actual document, search parameters, challenge and
+   // visible result markers again before any scrolling or layout change.
+   const [{result}]=await chrome.scripting.executeScript({
+     target:{tabId},func:inspectPage,args:[mode,step,expected,session?.layout||null],
+     injectImmediately:loading
+   });
+   guard(g);
+   if(result && loading)result.read_while_loading=true;
+   return result||{state:'waiting',reason:'no_result'};
+ }catch(e){
+   guard(g);
+   return {state:'waiting',reason:'script_failed',detail:['TypeError','ReferenceError','RangeError'].includes(e.name)?e.name:'Error'};
+ }
+}
 const waitLabels={
+ no_url:'adresse de l’onglet indisponible',navigation:'changement de page en cours',
  tab_loading:'onglet en chargement',no_result:'aucune réponse de la page',
  script_failed:'lecture de la page impossible',no_marker:'repères Ricardo absents',
  no_root:'page en construction',no_viewport:'zone de défilement indisponible',
  not_at_top:'retour en haut incomplet',waiting:'page en attente'
 };
 async function readStep(mode,expectedState,g,url,record,step=0){
- const deadline=Date.now()+12000;
+ const started=Date.now(),deadline=started+12000;
  let retries=0;
  while(true){
    const r=await inspect(mode,g,url,step);
    guard(g);
    if(r.state===expectedState){
+     if(r.read_while_loading)record.reads_while_loading=(record.reads_while_loading||0)+1;
      if(retries)event(record.name+' · lecture rétablie après '+retries+' tentative(s) supplémentaire(s)');
      return r;
    }
@@ -43,7 +77,13 @@ async function readStep(mode,expectedState,g,url,record,step=0){
    (record.read_delays??=[]).push(issue);
    if(!retries)event(record.name+' · '+mode+' · '+label);
    if(Date.now()>=deadline||retries>=16){
-     throw Error(record.name+' · '+mode+' · '+label+' après plusieurs essais. Les annonces déjà lues sont conservées.');
+     const seconds=Math.round((Date.now()-started)/1000);
+     const stage={scrollStart:'au début du défilement',scroll:'pendant le défilement',snapshot:'à la dernière lecture'}[mode];
+     const failure=Error('Lecture impossible '+stage+' après '+seconds+' s d’attente ('+label+').');
+     failure.code=reason;
+     failure.phase=mode;
+     failure.wait_s=seconds;
+     throw failure;
    }
    status(record.name+' · '+label+' · nouvel essai automatique…');
    retries++;
@@ -54,7 +94,7 @@ async function readStep(mode,expectedState,g,url,record,step=0){
 function stateError(state){if(state==='manual')return Error('Connexion ou vérification humaine détectée. Termine-la dans Ricardo, puis relance la détection.');if(state==='unexpected')return Error('Page inattendue. Parcours arrêté.');return Error('Page de résultats non confirmée. Parcours arrêté.');}
 async function waitFor(mode,g,expected=null){let last=null, stable=0,lastFingerprint='';const deadline=Date.now()+20000;
  while(Date.now()<deadline){guard(g);last=await inspect(mode,g,expected);if(last.state==='manual'||last.state==='unexpected')throw stateError(last.state);if(mode==='results'&&last.state==='results')return last;if(mode==='saved'&&last.state==='saved'){const fingerprint=JSON.stringify(last.entries);stable=fingerprint===lastFingerprint?stable+1:0;lastFingerprint=fingerprint;if(stable>=2)return last;}else{stable=0;lastFingerprint='';}await sleep(750);}
- if(mode==='saved'&&last?.state==='saved')return last;throw Error(mode==='saved'?`Aucune recherche reconnue après 20 s (${last?.rows??0} lignes repérées). Ouvre Ricardo pour vérifier la page.`:'Résultats non confirmés après 20 s. Parcours arrêté.');}
+ if(mode==='saved'&&last?.state==='saved')return last;throw Error(mode==='saved'?`Aucune recherche reconnue après 20 s (${last?.rows??0} lignes repérées). Ouvre Ricardo pour vérifier la page.`:'Résultats non confirmés après 20 s ('+(waitLabels[last?.reason]||'page non reconnue')+').' );}
 async function detect(){if(running||detecting)return;detecting=true;cancelled=false;const g=++generation;entries=[];opened=0;completed=0;render();status('Ouverture de la page Recherches…');try{await openSaved(g);const result=await waitFor('saved',g);guard(g);entries=result.entries.filter(e=>safeSearch(e.url)).map(e=>({...e,url:safeSearch(e.url),state:'En attente'}));status(`${entries.length} recherches détectées. Vérifie la liste et lance le parcours.`);}catch(e){status(String(e.message||e));}finally{detecting=false;render();}}
 // Retry a missing selector briefly during hydration. Never click a second time.
 async function chooseLayout(entry,record,url,g){
@@ -177,10 +217,33 @@ function preview(){
   });
   $('cards').replaceChildren(...parts);
 }
+function showInterruption(report){
+ const box=$('interruption');
+ box.hidden=!['Interrompue','Arrêt manuel'].includes(report.status);
+ if(box.hidden)return;
+ const row=report.searches.find(r=>r.status==='Interrompue');
+ const manual=report.status==='Arrêt manuel';
+ const title=manual?'Arrêt manuel':'Collecte interrompue';
+ $('stopHeading').textContent=title+(row?' · '+row.name:'');
+ let reason=row?.error||report.error||'Le journal ne précise pas le motif de cet arrêt.';
+ // Translate the previous release's combined loading / unavailable URL code.
+ if(report.version==='0.5.1' && reason.includes('onglet en chargement après plusieurs essais')){
+   reason='La V0.5.1 a cessé de lire la page après plusieurs essais. Chrome signalait un chargement ou l’adresse de l’onglet était indisponible.';
+ }
+ $('stopReason').textContent=reason;
+ let action='Clique sur « Voir Ricardo » pour vérifier la page, puis relance la détection.';
+ if(manual)action='Tu peux démarrer une nouvelle collecte quand tu le souhaites.';
+ else if(/vérification humaine|connexion/i.test(reason))action='Termine la vérification dans Ricardo avant de relancer la détection.';
+ else if(/fermé/i.test(reason))action='Clique sur « Détecter mes recherches » pour rouvrir Ricardo.';
+ else if(report.version==='0.5.1' && report.error?.includes('onglet en chargement'))action='Relance la collecte avec la V0.5.2.';
+ const n=report.collection?.unique;
+ $('stopAction').textContent=(n!=null?n+' annonce'+(n===1?' conservée. ':'s conservées. '):'')+action;
+}
 function showReport(report){
+  showInterruption(report);
   lastReport=report;
   const counts=report.collection;
-  $('reportTitle').textContent=counts?'Annonces du dernier parcours':'Ancien diagnostic';
+  $('reportTitle').textContent=(counts?'Annonces du dernier parcours':'Ancien diagnostic')+' · V'+report.version;
   $('summary').textContent=`${report.completed}/${report.total} parcourues · ${report.opened} ouvertes · ${Math.round(report.searches.reduce((n,r)=>n+r.distance_px,0))} px · ${report.status}`;
   $('log').textContent=report.events.map(e=>`${e.at}  ${e.message}`).join('\n');
   $('browser').hidden=!counts?.unique;
@@ -199,9 +262,10 @@ async function start(){
  if(running||detecting||!entries.length)return;
  // Refresh a completed batch before rerunning, without reusing stale favourite URLs.
  if(opened>0){await detect();if(!entries.length||cancelled||running||detecting)return;}
- running=true;cancelled=false;const g=++generation;opened=0;completed=0;entries.forEach(e=>{e.state='En attente';e.layoutWarning=false;});session={version:'0.5.1',batch_id:'RS-'+iso().replace(/[^0-9]/g,''),currency:'CHF',scope:'rendered_results_current_page',layout:$('layout').value==='grid'?'grid':'list',started_at:iso(),ended_at:null,duration_s:Number($('delay').value),speed_px_s:Number($('speed').value),total:entries.length,opened:0,completed:0,status:'En cours',searches:entries.map(e=>({name:e.name,status:'En attente',opened_at:null,scroll_started_at:null,scroll_elapsed_s:0,steps:0,article_count:0,distance_px:0,end_reason:null})),events:[]};
+ running=true;cancelled=false;const g=++generation;opened=0;completed=0;entries.forEach(e=>{e.state='En attente';e.layoutWarning=false;e.failure=null;});session={version:'0.5.2',batch_id:'RS-'+iso().replace(/[^0-9]/g,''),currency:'CHF',scope:'rendered_results_current_page',layout:$('layout').value==='grid'?'grid':'list',started_at:iso(),ended_at:null,duration_s:Number($('delay').value),speed_px_s:Number($('speed').value),total:entries.length,opened:0,completed:0,status:'En cours',searches:entries.map(e=>({name:e.name,status:'En attente',opened_at:null,scroll_started_at:null,scroll_elapsed_s:0,steps:0,article_count:0,distance_px:0,end_reason:null})),events:[]};
  inventory=newCollection(session);
  $('unique').textContent='0';$('duplicates').textContent='0';
+ $('interruption').hidden=true;
  $('browser').hidden=true;$('reportTitle').textContent='Collecte en cours';
  $('quality').textContent='';$('summary').textContent='';
  let returnId=null;
@@ -222,7 +286,28 @@ async function start(){
  session.status=session.searches.some(r=>r.article_count===0)?'À vérifier':'Terminée';
  const confirmed=session.searches.filter(r=>r.layout_status==='confirmed').length;
  status(`Parcours terminé · ${completed}/${entries.length} recherches parcourues. ${session.layout==='list'?'Liste horizontale':'Vue en tuiles'} confirmée sur ${confirmed}/${entries.length}. ${session.status==="À vérifier"?"Au moins une recherche sans annonce reconnue.":""}`);
- }catch(e){const message=String(e.message||e);session.status=cancelled?'Arrêt manuel':'Interrompue';session.error=message;event(message);status(`${completed}/${entries.length} parcourues. ${message}`);const idx=session.searches.findIndex(r=>['Ouverture','Défilement'].includes(r.status));if(idx>=0){session.searches[idx].status='Interrompue';session.searches[idx].end_reason=cancelled?'manual_stop':'error';entries[idx].state='Interrompue';}}finally{inventory.finish();inventory=null;session.ended_at=iso();session.opened=opened;session.completed=completed;event(`Fin de session : ${session.status}`);if(returnId!=null && tabId!==null && !cancelled && session.status!=='Interrompue'){
+ }catch(e){
+   const closed=tabId===null;
+   const stopped=cancelled&&!closed;
+   const message=closed?'L’onglet Ricardo a été fermé ou n’est plus accessible.':
+     stopped?'Tu as demandé l’arrêt de la collecte.':String(e.message||e);
+   session.status=stopped?'Arrêt manuel':'Interrompue';
+   session.error=message;
+   event(message);
+   const idx=session.searches.findIndex(r=>['Ouverture','Défilement'].includes(r.status));
+   if(idx>=0){
+     const record=session.searches[idx];
+     record.error=message;
+     record.error_phase=e.phase||record.status;
+     record.error_code=e.code||(closed?'tab_closed':stopped?'manual_stop':'error');
+     if(e.wait_s!=null)record.wait_s=e.wait_s;
+     record.status='Interrompue';
+     record.end_reason=stopped?'manual_stop':'error';
+     entries[idx].state=stopped?'Arrêt manuel':'Interrompue';
+     entries[idx].failure=message;
+   }
+   status(completed+'/'+entries.length+' parcourues. '+(idx>=0?entries[idx].name+' · ':'')+message);
+ }finally{inventory.finish();inventory=null;session.ended_at=iso();session.opened=opened;session.completed=completed;event(`Fin de session : ${session.status}`);if(returnId!=null && tabId!==null && !cancelled && !/vérification humaine|connexion|dialogue|inattendue/i.test(session.error||'')){
    try{
      const current=await chrome.tabs.get(tabId);
      if(current.active&&isSearch(current.url))await chrome.tabs.update(returnId,{active:true});
@@ -231,4 +316,4 @@ async function start(){
  running=false;const finished=session;session=null;showReport(finished);try{await chrome.storage.local.set({lastScrollReport:finished});}catch{status('Sauvegarde locale impossible. Télécharge le JSON maintenant.');}render();}}
 $('detect').onclick=detect;$('start').onclick=start;$('stop').onclick=()=>{cancelled=true;generation++;status('Arrêt demandé. Aucune autre recherche ne sera ouverte.');};$('view').onclick=()=>focusRicardo().catch(e=>status(e.message));$('download').onclick=()=>{if(!lastReport)return;const url=URL.createObjectURL(new Blob([JSON.stringify(lastReport,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`Ricardo-Scroll-${lastReport.version}-${lastReport.started_at.replace(/[:.]/g,'-')}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 chrome.tabs.onRemoved.addListener(id=>{if(id===tabId){tabId=null;cancelled=true;generation++;status('Onglet Ricardo fermé. Parcours arrêté.');render();}});
-render();(async()=>{try{const {lastScrollReport}=await chrome.storage.local.get('lastScrollReport');if(['0.4.0','0.4.1','0.5.0','0.5.1'].includes(lastScrollReport?.version))showReport(lastScrollReport);}catch{}await detect();})();
+render();(async()=>{try{const {lastScrollReport}=await chrome.storage.local.get('lastScrollReport');if(['0.4.0','0.4.1','0.5.0','0.5.1','0.5.2'].includes(lastScrollReport?.version))showReport(lastScrollReport);}catch{}await detect();})();
