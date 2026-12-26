@@ -87,3 +87,25 @@ test('list mode with both a delivery fee and optional pickup address',()=>{
  const b=fields(raw('1234567890','12.00\n(0 enchère)\nRetrait à 1000, Lausanne'));
  assert.equal(b.shipping_chf,null);assert.equal(b.pickup_raw,'Retrait à 1000, Lausanne');
 });
+test('recover a title following Proche and preserve valid titles and raw text on replay',()=>{
+ const {repairReport}=require('../collection');
+ const a={title_raw:'Proche',card_text_raw:'Proche\n\n4x Livre 1974\n11.00\nAchat direct'};
+ const b={title_raw:'Proche de chez vous',card_text_raw:'Proche de chez vous\n11.00'};
+ const c={title_raw:'Proche',card_text_raw:'Proche\n11.00\nAchat direct'};
+ const report=repairReport({articles:[a,b,c],collection:{}});
+ assert.equal(report.corrected_titles,1);
+ assert.equal(a.title_raw,'4x Livre 1974');assert.equal(a.title_source,'card_text_raw');
+ assert.equal(b.title_raw,'Proche de chez vous');assert.equal(c.title_raw,'Proche');
+ assert.equal(a.card_text_raw,'Proche\n\n4x Livre 1974\n11.00\nAchat direct');
+ assert.equal(fields({title:'Proche',text:a.card_text_raw}).title_raw,a.title_raw);
+});
+test('badge and image label Proche cannot supersede the listing title',()=>{
+ const vm=require('node:vm');
+ const url='https://www.ricardo.ch/fr/s/test/';
+ const box={getBoundingClientRect:()=>({width:40,height:20}),closest:()=>null};
+ const nodes=['Proche','Titre réel'].map(textContent=>({...box,textContent,matches:()=>true}));
+ const row={...box,href:'https://www.ricardo.ch/fr/a/outil-1234567890/',innerText:'Proche\n\nTitre réel\n5.00\nAchat direct',querySelectorAll:s=>s==='img[alt]'?[{alt:'Proche'}]:nodes};
+ const document={title:'Ricardo',body:{innerText:''},querySelector:()=>null,querySelectorAll:s=>s.startsWith('button,a')?[{...box,innerText:'Prix'}]:[row]};
+ const r=vm.runInNewContext('('+inspectPage.toString()+')("snapshot",0,url,"grid")',{document,url,location:new URL(url),URL,getComputedStyle:()=>({display:'block',visibility:'visible'})});
+ assert.equal(r.cards[0].title,'Titre réel');assert.equal(r.cards[0].alt,null);
+});

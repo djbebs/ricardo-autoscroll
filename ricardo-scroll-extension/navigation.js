@@ -64,10 +64,11 @@ function inspectPage(mode,step=0,expected=null,view=null){
      const href=official(card.href);
      const id=href?.pathname.match(/^\/(?:fr|de|it|en)\/a\/(?:[^/]+-)?(\d{6,14})\/?$/)?.[1];
      if(!id){unresolved++;continue;}
+     const badge=/^(?:proche|boost|populaire|popular|nearby|in der nähe|nelle vicinanze|protection\+|moneyguard)$/i;
      const nodes=[...card.querySelectorAll('h2,h3,h4,[role="heading"],span.MuiTypography-root,p.MuiTypography-root,[data-testid*="title" i]')]
-       .filter(el=>!el.closest('button')&&visible(el)&&el.textContent.trim());
+       .filter(el=>!el.closest('button')&&visible(el)&&el.textContent.trim()&&!badge.test(el.textContent.trim()));
      const alternatives=Array.from(card.querySelectorAll('img[alt]'),img=>img.alt.trim())
-       .filter(v=>v&&!/^(boost|populaire|popular|moneyguard|protection\+|ricardo ai icon|save article|.* icon)$/i.test(v));
+       .filter(v=>v&&!badge.test(v)&&!/^(ricardo ai icon|save article|.* icon)$/i.test(v));
      const title=nodes.find(el=>alternatives.includes(el.textContent.trim())) ||
        nodes.find(el=>el.matches('h2,h3,h4,[role="heading"],[data-testid*="title" i]')) ||
        nodes.find(el=>el.matches('.MuiTypography-body1') &&

@@ -235,7 +235,7 @@ function showInterruption(report){
  if(manual)action='Tu peux démarrer une nouvelle collecte quand tu le souhaites.';
  else if(/vérification humaine|connexion/i.test(reason))action='Termine la vérification dans Ricardo avant de relancer la détection.';
  else if(/fermé/i.test(reason))action='Clique sur « Détecter mes recherches » pour rouvrir Ricardo.';
- else if(report.version==='0.5.1' && report.error?.includes('onglet en chargement'))action='Relance la collecte avec la V0.5.2.';
+ else if(report.version==='0.5.1' && report.error?.includes('onglet en chargement'))action='Relance la collecte avec la V0.5.3.';
  const n=report.collection?.unique;
  $('stopAction').textContent=(n!=null?n+' annonce'+(n===1?' conservée. ':'s conservées. '):'')+action;
 }
@@ -251,6 +251,7 @@ function showReport(report){
     $('unique').textContent=counts.unique;
     $('duplicates').textContent=counts.duplicates_across_searches;
     $('quality').textContent=`${counts.unique} annonces uniques · ${counts.with_photo} avec photo · ${counts.missing_price} prix non reconnus · ${counts.missing_title} titres absents · ${counts.possible_truncations} titres possiblement tronqués`;
+    if(report.corrected_titles)$('quality').textContent+=' · '+report.corrected_titles+' titres récupérés depuis le texte des annonces';
     $('quality').className=(!counts.unique||counts.missing_title||counts.missing_price||counts.possible_truncations)?'warn':'';
     $('filter').value='';
     preview();
@@ -262,7 +263,7 @@ async function start(){
  if(running||detecting||!entries.length)return;
  // Refresh a completed batch before rerunning, without reusing stale favourite URLs.
  if(opened>0){await detect();if(!entries.length||cancelled||running||detecting)return;}
- running=true;cancelled=false;const g=++generation;opened=0;completed=0;entries.forEach(e=>{e.state='En attente';e.layoutWarning=false;e.failure=null;});session={version:'0.5.2',batch_id:'RS-'+iso().replace(/[^0-9]/g,''),currency:'CHF',scope:'rendered_results_current_page',layout:$('layout').value==='grid'?'grid':'list',started_at:iso(),ended_at:null,duration_s:Number($('delay').value),speed_px_s:Number($('speed').value),total:entries.length,opened:0,completed:0,status:'En cours',searches:entries.map(e=>({name:e.name,status:'En attente',opened_at:null,scroll_started_at:null,scroll_elapsed_s:0,steps:0,article_count:0,distance_px:0,end_reason:null})),events:[]};
+ running=true;cancelled=false;const g=++generation;opened=0;completed=0;entries.forEach(e=>{e.state='En attente';e.layoutWarning=false;e.failure=null;});session={version:'0.5.3',batch_id:'RS-'+iso().replace(/[^0-9]/g,''),currency:'CHF',scope:'rendered_results_current_page',layout:$('layout').value==='grid'?'grid':'list',started_at:iso(),ended_at:null,duration_s:Number($('delay').value),speed_px_s:Number($('speed').value),total:entries.length,opened:0,completed:0,status:'En cours',searches:entries.map(e=>({name:e.name,status:'En attente',opened_at:null,scroll_started_at:null,scroll_elapsed_s:0,steps:0,article_count:0,distance_px:0,end_reason:null})),events:[]};
  inventory=newCollection(session);
  $('unique').textContent='0';$('duplicates').textContent='0';
  $('interruption').hidden=true;
@@ -316,4 +317,4 @@ async function start(){
  running=false;const finished=session;session=null;showReport(finished);try{await chrome.storage.local.set({lastScrollReport:finished});}catch{status('Sauvegarde locale impossible. Télécharge le JSON maintenant.');}render();}}
 $('detect').onclick=detect;$('start').onclick=start;$('stop').onclick=()=>{cancelled=true;generation++;status('Arrêt demandé. Aucune autre recherche ne sera ouverte.');};$('view').onclick=()=>focusRicardo().catch(e=>status(e.message));$('download').onclick=()=>{if(!lastReport)return;const url=URL.createObjectURL(new Blob([JSON.stringify(lastReport,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`Ricardo-Scroll-${lastReport.version}-${lastReport.started_at.replace(/[:.]/g,'-')}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 chrome.tabs.onRemoved.addListener(id=>{if(id===tabId){tabId=null;cancelled=true;generation++;status('Onglet Ricardo fermé. Parcours arrêté.');render();}});
-render();(async()=>{try{const {lastScrollReport}=await chrome.storage.local.get('lastScrollReport');if(['0.4.0','0.4.1','0.5.0','0.5.1','0.5.2'].includes(lastScrollReport?.version))showReport(lastScrollReport);}catch{}await detect();})();
+render();(async()=>{try{const {lastScrollReport}=await chrome.storage.local.get('lastScrollReport');if(['0.4.0','0.4.1','0.5.0','0.5.1','0.5.2','0.5.3'].includes(lastScrollReport?.version))showReport(repairReport(lastScrollReport));}catch{}await detect();})();

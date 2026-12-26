@@ -1,12 +1,16 @@
-# Ricardo Scroll V0.5.2
+# Ricardo Scroll V0.5.3
 
-Extension Chrome pour parcourir les recherches favorites et obtenir une liste d’annonces avec photos et liens. La V0.5.2 ne calcule pas encore la valeur de revente et ne classe pas les annonces par rentabilité.
+Extension Chrome pour parcourir les recherches favorites et obtenir une liste d’annonces avec photos et liens. La V0.5.3 ne calcule pas encore la valeur de revente et ne classe pas les annonces par rentabilité.
 
-## Mise à jour depuis V0.5.1, V0.5 ou V0.4.1
+## Mise à jour depuis V0.5.2, V0.5.1, V0.5 ou V0.4.1
 
 1. Ferme l’ancien tableau de bord. Décompresse le ZIP et copie tout le contenu de `ricardo-scroll-extension` dans le dossier déjà chargé par Chrome. Remplace les fichiers existants.
-2. Dans `chrome://extensions/`, clique sur la flèche circulaire de Ricardo Scroll. Vérifie que Chrome indique 0.5.2. Pour une première installation, active le mode développeur puis sélectionne le dossier contenant `manifest.json` avec « Charger l’extension non empaquetée ».
+2. Dans `chrome://extensions/`, clique sur la flèche circulaire de Ricardo Scroll. Vérifie que Chrome indique 0.5.3. Pour une première installation, active le mode développeur puis sélectionne le dossier contenant `manifest.json` avec « Charger l’extension non empaquetée ».
 3. Clique sur R dans ton profil Chrome connecté à Ricardo. La détection des recherches est automatique. Clique sur **Démarrer la collecte** et garde le tableau de bord ouvert.
+
+## Correction des titres
+
+La V0.5.3 exclut les badges comme « Proche » de la détection du titre. À la réouverture, elle récupère aussi les titres masqués par un badge dans le texte du dernier rapport local si ce texte est exploitable. Cette correction s’applique à l’affichage et au téléchargement du rapport. Elle ne modifie ni le fichier déjà exporté ni les annonces. Le champ `corrected_titles` compte les corrections sur un ancien rapport. Les annonces avec un titre identique mais un identifiant différent restent distinctes.
 
 ## Comprendre une interruption
 

@@ -19,9 +19,37 @@ function photoUrl(src){
   }catch{return null;}
 }
 
+// Recover only an explicit title line following the old badge, never from a URL.
+function titleAfterBadge(title,text){
+  const badge=/^(proche|boost|populaire|popular|nearby|in der nähe|nelle vicinanze)$/i;
+  if(!badge.test(title||''))return null;
+  const lines=(text||'').split(/\n/).map(s=>s.trim()).filter(Boolean);
+  if(lines[0]!==title)return null;
+  const candidate=lines.find(s=>!badge.test(s));
+  if(!candidate||money(candidate)!=null||!/[\p{L}]/u.test(candidate)||
+     /^(?:protection\+|moneyguard|achat direct|retrait à |livraison|\(?\d+ enchère|\d+[.,]\d{2}\s)/i.test(candidate))return null;
+  return candidate;
+}
+function repairReport(report){
+  let count=0;
+  for(const a of report.articles||[]){
+    const recovered=titleAfterBadge(a.title_raw,a.card_text_raw);
+    if(!recovered)continue;
+    a.title_raw=recovered;
+    a.title_displayed=recovered;
+    a.title_source='card_text_raw';
+    a.title_truncated=/(?:…|\.{2,})\s*$/.test(recovered);
+    count++;
+  }
+  if(count){
+    report.corrected_titles=count;
+    if(report.collection)report.collection.possible_truncations=report.articles.filter(a=>a.title_truncated).length;
+  }
+  return report;
+}
 function fields(card) {
   const text = card.text || '';
-  const source = card.title || null;
+  const source = titleAfterBadge(card.title,text) || card.title || null;
   const ellipsis = /(?:…|\.{2,})\s*$/;
   // Use a longer alternative only when its prefix proves that this is the same title.
   const expanded = !!(source && ellipsis.test(source) && card.alt &&
@@ -127,4 +155,4 @@ function newCollection(report) {
   }
   return {add,stats,finish};
 }
-if(typeof module!=='undefined')module.exports={money,fields,newCollection,photoUrl};
+if(typeof module!=='undefined')module.exports={money,fields,newCollection,photoUrl,repairReport};
