@@ -1,8 +1,20 @@
 {
   "manifest_version": 3,
   "name": "Ricardo Scroll",
-  "version": "0.2.0",
-  "description": "Accès à vos recherches favorites Ricardo depuis votre session Chrome.",
-  "permissions": ["activeTab", "scripting", "storage"],
-  "action": {"default_title": "Ricardo Scroll V0.2", "default_popup": "popup.html"}
+  "version": "0.3.0",
+  "description": "Parcours des recherches favorites Ricardo dans votre session Chrome.",
+  "permissions": [
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://ricardo.ch/*",
+    "https://www.ricardo.ch/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Ricardo Scroll V0.3"
+  }
 }
