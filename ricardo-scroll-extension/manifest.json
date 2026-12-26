@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Ricardo Scroll",
+  "version": "0.2.0",
+  "description": "Accès à vos recherches favorites Ricardo depuis votre session Chrome.",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "action": {"default_title": "Ricardo Scroll V0.2", "default_popup": "popup.html"}
+}
