@@ -13,9 +13,9 @@ function inspectPage(mode,step=0,expected=null,view=null){
  const path=location.pathname;
  const top=norm(document.title+' '+(document.body?.innerText||'').slice(0,1400));
  if(/captcha|challenge|verify|verification|login|signin|auth|callback/i.test(path)||/just a moment|verify (that )?you are human|verifiez que vous etes humain|verification de securite|sicherheitsuberprufung|access denied|acces refuse|too many requests|robot check|unusual traffic|checking your browser/.test(top)||document.querySelector('iframe[src*="captcha"],iframe[src*="challenges.cloudflare.com"],input[type="password"]'))return {state:'manual'};
- if(['results','scroll','scrollStart','layout','layoutCheck'].includes(mode)){ 
+ if(['results','scroll','scrollStart','layout','layoutCheck','snapshot'].includes(mode)){ 
    if(!/^\/(fr|de|it|en)\/s(?:\/|$)/.test(path))return {state:'unexpected'};
-   // Require a normal search-page marker before continuing. Do not read listings.
+   // Require a normal search-page marker before any interaction or capture.
    const hasMarker=[...document.querySelectorAll('button,a,[role="button"],h1,h2,label')].some(el=>visible(el)&&/^(enregistrer la recherche|recherche enregistree|suche merken|suche speichern|save search|salva ricerca|recherche avancee|erweiterte suche|advanced search|prix|preis|price|prezzo)$/.test(norm(el.innerText||el.textContent||el.getAttribute('aria-label'))));
    if(!hasMarker)return {state:'waiting'};
    if(mode==='results')return {state:'results'};
@@ -55,36 +55,50 @@ function inspectPage(mode,step=0,expected=null,view=null){
      return {state:'requested'};
    }
 
-   // Unclamp only product titles. Leave names, prices, links and image data untouched.
-   // Recheck on each step for cards rendered while scrolling.
-   let wrapped=0;
-   if(view==='list'){
-     const titles=[];
-     for(const card of document.querySelectorAll('main a[href*="/a/"]')){
-       const href=official(card.href);
-       if(!href||!/^\/(fr|de|it|en)\/a\//.test(href.pathname))continue;
-       const candidates=[...card.querySelectorAll('h2,h3,h4,[role="heading"],span.MuiTypography-root,p.MuiTypography-root,[data-testid*="title" i]')]
-         .filter(el=>!el.closest('button')&&visible(el));
-       const alt=Array.from(card.querySelectorAll('img[alt]'),img=>img.alt.trim()).filter(Boolean);
-       const title=candidates.find(el=>alt.includes(el.textContent.trim())) ||
-         candidates.find(el=>el.matches('h2,h3,h4,[role="heading"],[data-testid*="title" i]')) ||
-         candidates.find(el=>el.matches('.MuiTypography-body1') &&
-           (parseInt(getComputedStyle(el).getPropertyValue('-webkit-line-clamp'),10)>0 ||
-            getComputedStyle(el).textOverflow==='ellipsis'));
-       if(title)titles.push(title);
-     }
-     for(const title of titles){
-       if(title.style.getPropertyValue('-webkit-line-clamp')!=='none' ||
-          title.style.getPropertyValue('white-space')!=='normal'){
-         for(const [prop,value] of Object.entries({
-           '-webkit-line-clamp':'none','line-clamp':'none','white-space':'normal',
-           'text-overflow':'clip','overflow':'visible','overflow-wrap':'anywhere',
-           'max-height':'none','height':'auto','min-width':'0','display':'block'
-         }))title.style.setProperty(prop,value,'important');
-       }
-       wrapped++;
+   // Read only rendered result cards. Include rows below the fold when already
+   // present. Collect before moving, so virtualized rows cannot scroll away.
+   const cards=[], titles=[];
+   let unresolved=0;
+   const anchors=[...document.querySelectorAll('main a[href*="/a/"]')].filter(visible);
+   for(const card of anchors){
+     const href=official(card.href);
+     const id=href?.pathname.match(/^\/(?:fr|de|it|en)\/a\/(?:[^/]+-)?(\d{6,14})\/?$/)?.[1];
+     if(!id){unresolved++;continue;}
+     const nodes=[...card.querySelectorAll('h2,h3,h4,[role="heading"],span.MuiTypography-root,p.MuiTypography-root,[data-testid*="title" i]')]
+       .filter(el=>!el.closest('button')&&visible(el)&&el.textContent.trim());
+     const alternatives=Array.from(card.querySelectorAll('img[alt]'),img=>img.alt.trim())
+       .filter(v=>v&&!/^(boost|populaire|popular|moneyguard|protection\+|ricardo ai icon|save article|.* icon)$/i.test(v));
+     const title=nodes.find(el=>alternatives.includes(el.textContent.trim())) ||
+       nodes.find(el=>el.matches('h2,h3,h4,[role="heading"],[data-testid*="title" i]')) ||
+       nodes.find(el=>el.matches('.MuiTypography-body1') &&
+          (el.dataset?.rsTitle==='yes'||parseInt(getComputedStyle(el).getPropertyValue('-webkit-line-clamp'),10)>0||
+           getComputedStyle(el).textOverflow==='ellipsis')) ||
+       nodes.find(el=>el.matches('.MuiTypography-body1')&&!/^(?:CHF\s*)?[\d.,’'\s]+$|^(boost|populaire|protection\+|achat direct|\(\d+ ench)/i.test(el.textContent.trim()));
+     if(title && view==='list')titles.push(title);
+     const titleText=title?.textContent.trim()||null;
+     const alt=alternatives.length===1?alternatives[0]:null;
+     // Product thumbnails are lazy-loaded, often after the title and price.
+     const photo=Array.from(card.querySelectorAll('img[alt]'),img=>img.currentSrc||img.src)
+       .find(src=>typeof src==='string' && src.startsWith('https://img.ricardostatic.ch/images/'))||null;
+     const time=card.querySelector?.('time[datetime]');
+     const text=(card.innerText||'').trim();
+     cards.push({id,url:href.origin+href.pathname,title:titleText,alt,photo,
+       clipped:!!title&&(title.scrollHeight>title.clientHeight+2||title.scrollWidth>title.clientWidth+2),
+       time:time&&visible(time)?time.getAttribute('datetime'):null,text});
+   }
+   for(const title of titles){
+     if(title.dataset)title.dataset.rsTitle='yes';
+     if(title.style.getPropertyValue('-webkit-line-clamp')!=='none' ||
+        title.style.getPropertyValue('white-space')!=='normal'){
+       for(const [prop,value] of Object.entries({
+         '-webkit-line-clamp':'none','line-clamp':'none','white-space':'normal',
+         'text-overflow':'clip','overflow':'visible','overflow-wrap':'anywhere',
+         'max-height':'none','height':'auto','min-width':'0','display':'block'
+       }))title.style.setProperty(prop,value,'important');
      }
    }
+   const capture={cards,unresolved,wrapped:titles.length};
+   if(mode==='snapshot')return {state:'snapshot',...capture};
    const amount=Number(step);
    if(mode==='scroll'&&(!Number.isFinite(amount)||amount<1||amount>700))return {state:'unexpected'};
    const root=document.scrollingElement;
@@ -94,9 +108,9 @@ function inspectPage(mode,step=0,expected=null,view=null){
    // Only a bounded vertical scroll. No clicks, pagination, requests or persistent timers in Ricardo.
    const next=mode==='scrollStart'?0:Math.min(Math.max(0,height-viewport),before+amount);
    if(typeof root.scrollTo==='function')root.scrollTo({top:next,behavior:'instant'});else root.scrollTop=next;
-   if(mode==='scrollStart')return {wrapped,state:Math.abs(root.scrollTop)<=3?'ready':'waiting'};
+   if(mode==='scrollStart')return {...capture,state:Math.abs(root.scrollTop)<=3?'ready':'waiting'};
    const after=root.scrollTop;
-   return {state:'scrolled',wrapped,before,after,viewport,height:root.scrollHeight,bottom:after+viewport>=root.scrollHeight-3};
+   return {state:'scrolled',...capture,before,after,viewport,height:root.scrollHeight,bottom:after+viewport>=root.scrollHeight-3};
  }
  if(!/^\/fr\/my-ricardo\/saved\/searches\/?$/.test(path))return {state:'unexpected'};
  const anchors=[...document.querySelectorAll('a[href]')];const entries=[];const seen=new Set();

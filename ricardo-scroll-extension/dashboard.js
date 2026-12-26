@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 let tabId=null,entries=[],running=false,detecting=false,cancelled=false,opened=0,completed=0;
-let generation=0,session=null,lastReport=null;
+let generation=0,session=null,lastReport=null,inventory=null;
 const status=msg=>{$('status').textContent=msg;};
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const iso=()=>new Date().toISOString();
@@ -52,23 +52,139 @@ async function chooseLayout(entry,record,url,g){
   event(`${entry.name} · ${label} ${entry.layoutWarning?'non confirmé, affichage actuel conservé':'confirmé'}`);
 }
 
-// One explicitly bounded scroll operation at a time. Closing the controller terminates the loop.
-async function scrollSearch(entry,record,url,g){const start=Date.now();const deadline=start+session.duration_s*1000;let stableBottom=0,lastHeight=null,stalled=0;record.scroll_started_at=iso();
- try{const reset=await inspect('scrollStart',g,url);if(reset.state!=='ready')throw stateError(reset.state);record.title_elements_max=reset.wrapped||0;while(Date.now()<deadline){guard(g);const r=await inspect('scroll',g,url,session.speed_px_s);if(r.state!=='scrolled')throw stateError(r.state);record.title_elements_max=Math.max(record.title_elements_max,r.wrapped||0);record.steps++;const moved=Math.max(0,r.after-r.before);record.distance_px+=moved;record.last_offset_px=r.after;record.last_document_height_px=r.height;record.viewport_px=r.viewport;
- if(r.bottom){stableBottom=lastHeight===r.height?stableBottom+1:1;}else{stableBottom=0;}lastHeight=r.height;stalled=moved===0&&!r.bottom?stalled+1:0;
- const elapsed=Math.min(session.duration_s,Math.floor((Date.now()-start)/1000));entry.state=`Scroll ${elapsed}/${session.duration_s} s · ${Math.round(record.distance_px)} px`;render();status(`${completed+1}/${entries.length} · ${entry.name} · ${entry.state}`);
- if(stableBottom>=3){record.end_reason=record.distance_px>0?'page_end':'already_at_bottom';return;}if(stalled>=3)throw Error('Défilement bloqué : aucun déplacement constaté.');
- await sleep(Math.min(1000,Math.max(0,deadline-Date.now())));}
- guard(g);record.end_reason='duration_limit';}finally{record.scroll_elapsed_s=Math.round((Date.now()-start)/100)/10;}}
-function showReport(report){lastReport=report;$('summary').textContent=`${report.completed}/${report.total} parcourues · ${report.opened} ouvertes · ${Math.round(report.searches.reduce((n,r)=>n+r.distance_px,0))} px · ${report.status}`;$('log').textContent=report.events.map(e=>`${e.at}  ${e.message}`).join('\n');render();}
-async function start(){if(running||detecting||!entries.length)return;running=true;cancelled=false;const g=++generation;opened=0;completed=0;entries.forEach(e=>{e.state='En attente';e.layoutWarning=false;});session={version:'0.4.1',layout:$('layout').value==='grid'?'grid':'list',started_at:iso(),ended_at:null,duration_s:Number($('delay').value),speed_px_s:Number($('speed').value),total:entries.length,opened:0,completed:0,status:'En cours',searches:entries.map(e=>({name:e.name,status:'En attente',opened_at:null,scroll_started_at:null,scroll_elapsed_s:0,steps:0,distance_px:0,end_reason:null})),events:[]};render();event(`Début de session : ${entries.length} recherches`);try{
+function updateInventory(sample,record,index){
+  inventory.add(sample,index,iso());
+  const counts=inventory.stats();
+  $('unique').textContent=counts.unique;
+  $('duplicates').textContent=counts.duplicates_across_searches;
+  record.title_elements_max=Math.max(record.title_elements_max||0,sample.wrapped||0);
+}
+async function scrollSearch(entry,record,url,g,index){
+  const reset=await inspect('scrollStart',g,url);
+  if(reset.state!=='ready')throw stateError(reset.state);
+  updateInventory(reset,record,index);
+  const start=Date.now(),deadline=start+session.duration_s*1000;
+  let stableBottom=0,lastHeight=null,stalled=0;
+  record.scroll_started_at=iso();
+  try{
+    while(Date.now()<deadline){
+      guard(g);
+      // Schedule against elapsed time, not a full second after the previous DOM scan.
+      const tick=Math.floor((Date.now()-start)/1000);
+      const target=Math.min(session.duration_s,tick+1)*session.speed_px_s;
+      const step=Math.min(700,Math.max(1,Math.round(target-record.distance_px)));
+      const r=await inspect('scroll',g,url,step);
+      if(r.state!=='scrolled')throw stateError(r.state);
+      updateInventory(r,record,index);
+      record.steps++;
+      const moved=Math.max(0,r.after-r.before);
+      record.distance_px+=moved;
+      record.last_offset_px=r.after;
+      record.last_document_height_px=r.height;
+      record.viewport_px=r.viewport;
+      stableBottom=r.bottom?(lastHeight===r.height?stableBottom+1:1):0;
+      lastHeight=r.height;
+      stalled=moved===0&&!r.bottom?stalled+1:0;
+      const elapsed=Math.min(session.duration_s,Math.floor((Date.now()-start)/1000));
+      entry.state=`${record.article_count} annonces · ${elapsed}/${session.duration_s} s · ${Math.round(record.distance_px)} px`;
+      render();
+      status(`${index+1}/${entries.length} · ${entry.name} · ${entry.state}`);
+      if(stableBottom>=3){
+        record.end_reason=record.distance_px>0?'page_end':'already_at_bottom';
+        break;
+      }
+      if(stalled>=3)throw Error('Défilement bloqué. Aucun déplacement constaté.');
+      await sleep(Math.max(0,Math.min(deadline,start+(tick+1)*1000)-Date.now()));
+    }
+    guard(g);
+    record.end_reason ||= 'duration_limit';
+    // One final read, including cards rendered after the last scroll.
+    const last=await inspect('snapshot',g,url);
+    if(last.state!=='snapshot')throw stateError(last.state);
+    updateInventory(last,record,index);
+    if(!record.article_count)event(`${entry.name} · aucune annonce reconnue sur la page`);
+  }finally{
+    record.scroll_elapsed_s=Math.round((Date.now()-start)/100)/10;
+    record.actual_px_s=record.scroll_elapsed_s?Math.round(record.distance_px/record.scroll_elapsed_s):null;
+  }
+}
+function preview(){
+  const q=$('filter').value.toLowerCase().trim();
+  const rows=(lastReport?.articles||[]).filter(a=>!q||a.id.includes(q)||a.title_raw?.toLowerCase().includes(q));
+  $('count').textContent=`${rows.length} annonce(s)`;
+  const parts=rows.map(a=>{
+    const row=document.createElement('div');row.className='result';
+    const link=document.createElement('a');
+    link.textContent=a.title_raw||`Titre non reconnu · ${a.id}`;
+    if(isRicardo(a.url)){link.href=a.url;link.target='_blank';link.rel='noopener noreferrer';}
+    const copy=document.createElement('button');
+    copy.disabled=!a.title_raw;copy.textContent='Copier le titre';
+    copy.onclick=async()=>{
+      try{await navigator.clipboard.writeText(a.title_raw);copy.textContent='Copié';}
+      catch{copy.textContent='Copie manuelle';}
+      setTimeout(()=>copy.textContent='Copier le titre',1800);
+    };
+    const info=document.createElement('span');info.className='meta';
+    info.textContent=[a.id,a.title_truncated?'Titre possiblement tronqué':'',
+      a.auction_price_chf!=null?`Enchère ${a.auction_price_chf.toFixed(2)} CHF (${a.bid_count??'?'})`:'',
+      a.buy_now_chf!=null?`Achat direct ${a.buy_now_chf.toFixed(2)} CHF`:'',
+      a.price_chf==null?'Prix non reconnu':'',a.condition_raw,a.shipping_raw,a.end_raw,
+      a.search_indexes.map(i=>lastReport.searches[i-1]?.name).join(', ')].filter(Boolean).join(' · ');
+    const photo=document.createElement('div');photo.className='photo';
+    const src=photoUrl(a.photo_url);
+    photo.textContent='Photo indisponible';
+    if(src){
+      const image=document.createElement('img');
+      image.loading='lazy';image.referrerPolicy='no-referrer';image.alt='';
+      image.onerror=()=>{photo.textContent='Photo indisponible';};
+      image.src=src;photo.replaceChildren(image);
+    }
+    const open=document.createElement('a');
+    open.className='open';open.textContent='Voir sur Ricardo';
+    open.href=link.href;open.target='_blank';open.rel='noopener noreferrer';
+    const actions=document.createElement('div');actions.className='actions';actions.append(open,copy);
+    const body=document.createElement('div');body.className='offer';body.append(link,info);
+    row.append(photo,body,actions);return row;
+  });
+  $('cards').replaceChildren(...parts);
+}
+function showReport(report){
+  lastReport=report;
+  const counts=report.collection;
+  $('reportTitle').textContent=counts?'Annonces du dernier parcours':'Ancien diagnostic';
+  $('summary').textContent=`${report.completed}/${report.total} parcourues · ${report.opened} ouvertes · ${Math.round(report.searches.reduce((n,r)=>n+r.distance_px,0))} px · ${report.status}`;
+  $('log').textContent=report.events.map(e=>`${e.at}  ${e.message}`).join('\n');
+  $('browser').hidden=!counts?.unique;
+  if(counts){
+    $('unique').textContent=counts.unique;
+    $('duplicates').textContent=counts.duplicates_across_searches;
+    $('quality').textContent=`${counts.unique} annonces uniques · ${counts.with_photo} avec photo · ${counts.missing_price} prix non reconnus · ${counts.missing_title} titres absents · ${counts.possible_truncations} titres possiblement tronqués`;
+    $('quality').className=(!counts.unique||counts.missing_title||counts.missing_price||counts.possible_truncations)?'warn':'';
+    $('filter').value='';
+    preview();
+  }
+  render();
+}
+$('filter').oninput=preview;
+async function start(){
+ if(running||detecting||!entries.length)return;
+ // Refresh a completed batch before rerunning, without reusing stale favourite URLs.
+ if(opened>0){await detect();if(!entries.length||cancelled||running||detecting)return;}
+ running=true;cancelled=false;const g=++generation;opened=0;completed=0;entries.forEach(e=>{e.state='En attente';e.layoutWarning=false;});session={version:'0.5.0',batch_id:'RS-'+iso().replace(/[^0-9]/g,''),currency:'CHF',scope:'rendered_results_current_page',layout:$('layout').value==='grid'?'grid':'list',started_at:iso(),ended_at:null,duration_s:Number($('delay').value),speed_px_s:Number($('speed').value),total:entries.length,opened:0,completed:0,status:'En cours',searches:entries.map(e=>({name:e.name,status:'En attente',opened_at:null,scroll_started_at:null,scroll_elapsed_s:0,steps:0,article_count:0,distance_px:0,end_reason:null})),events:[]};
+ inventory=newCollection(session);
+ $('unique').textContent='0';$('duplicates').textContent='0';
+ $('browser').hidden=true;$('reportTitle').textContent='Collecte en cours';
+ $('quality').textContent='';$('summary').textContent='';
+ render();event(`Début de session : ${entries.length} recherches`);try{
  const first=await getTab();if(!isSaved(first.url))throw Error('Clique sur Détecter mes recherches avant un nouveau parcours.');
- const initial=await inspect('saved',g);if(initial.state!=='saved')throw Error('La page Recherches n’est pas confirmée. Relance la détection.');
- for(let i=0;i<entries.length;i++){guard(g);const entry=entries[i],record=session.searches[i];const url=safeSearch(entry.url);if(!url)throw Error('Adresse de recherche non reconnue.');entry.state='Ouverture…';record.status='Ouverture';render();event(`Ouverture ${i+1}/${entries.length} : ${entry.name}`);status(`Ouverture ${i+1}/${entries.length} : ${entry.name}`);await chrome.tabs.update(tabId,{url});await sleep(800);await waitFor('results',g,url);guard(g);record.opened_at=iso();record.status='Défilement';opened++;await chooseLayout(entry,record,url,g);guard(g);await scrollSearch(entry,record,url,g);guard(g);completed++;record.status='Terminée';entry.state=record.end_reason==='page_end'?'Fin de page':record.end_reason==='already_at_bottom'?'Déjà en bas / page courte':'Durée atteinte';entry.state+=` · ${Math.round(record.distance_px)} px`;event(`${entry.name} : ${entry.state}, ${record.scroll_elapsed_s} s`);render();}
- session.status='Terminée';
+ const initial=await inspect('saved',g);if(initial.state!=='saved')throw stateError(initial.state);
+ if(initial.entries.length!==entries.length||initial.entries.some((row,i)=>row.name!==entries[i].name||safeSearch(row.url)!==entries[i].url))
+   throw Error('Tes favoris ont changé. Relance la détection.');
+ for(let i=0;i<entries.length;i++){guard(g);const entry=entries[i],record=session.searches[i];const url=safeSearch(entry.url);if(!url)throw Error('Adresse de recherche non reconnue.');entry.state='Ouverture…';record.status='Ouverture';render();event(`Ouverture ${i+1}/${entries.length} : ${entry.name}`);status(`Ouverture ${i+1}/${entries.length} : ${entry.name}`);await chrome.tabs.update(tabId,{url});await sleep(800);await waitFor('results',g,url);guard(g);record.opened_at=iso();record.status='Défilement';opened++;await chooseLayout(entry,record,url,g);guard(g);await scrollSearch(entry,record,url,g,i);guard(g);completed++;record.status='Terminée';entry.state=record.end_reason==='page_end'?'Fin de page':record.end_reason==='already_at_bottom'?'Déjà en bas / page courte':'Durée atteinte';entry.state+=` · ${record.article_count} annonces · ${Math.round(record.distance_px)} px`;event(`${entry.name} : ${entry.state}, ${record.scroll_elapsed_s} s`);render();}
+ session.status=session.searches.some(r=>r.article_count===0)?'À vérifier':'Terminée';
  const confirmed=session.searches.filter(r=>r.layout_status==='confirmed').length;
- status(`Parcours terminé · ${completed}/${entries.length} recherches parcourues. ${session.layout==='list'?'Liste horizontale':'Vue en tuiles'} confirmée sur ${confirmed}/${entries.length}.`);
- }catch(e){const message=String(e.message||e);session.status=cancelled?'Arrêt manuel':'Interrompue';session.error=message;event(message);status(`${completed}/${entries.length} parcourues. ${message}`);const idx=session.searches.findIndex(r=>['Ouverture','Défilement'].includes(r.status));if(idx>=0){session.searches[idx].status='Interrompue';session.searches[idx].end_reason=cancelled?'manual_stop':'error';entries[idx].state='Interrompue';}}finally{session.ended_at=iso();session.opened=opened;session.completed=completed;event(`Fin de session : ${session.status}`);running=false;const finished=session;session=null;showReport(finished);try{await chrome.storage.local.set({lastScrollReport:finished});}catch{/* report still downloadable */}render();}}
-$('detect').onclick=detect;$('start').onclick=start;$('stop').onclick=()=>{cancelled=true;generation++;status('Arrêt demandé. Aucune autre recherche ne sera ouverte.');};$('view').onclick=()=>focusRicardo().catch(e=>status(e.message));$('download').onclick=()=>{if(!lastReport)return;const url=URL.createObjectURL(new Blob([JSON.stringify(lastReport,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`Ricardo-Scroll-${lastReport.started_at.replace(/[:.]/g,'-')}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+ status(`Parcours terminé · ${completed}/${entries.length} recherches parcourues. ${session.layout==='list'?'Liste horizontale':'Vue en tuiles'} confirmée sur ${confirmed}/${entries.length}. ${session.status==="À vérifier"?"Au moins une recherche sans annonce reconnue.":""}`);
+ }catch(e){const message=String(e.message||e);session.status=cancelled?'Arrêt manuel':'Interrompue';session.error=message;event(message);status(`${completed}/${entries.length} parcourues. ${message}`);const idx=session.searches.findIndex(r=>['Ouverture','Défilement'].includes(r.status));if(idx>=0){session.searches[idx].status='Interrompue';session.searches[idx].end_reason=cancelled?'manual_stop':'error';entries[idx].state='Interrompue';}}finally{inventory.finish();inventory=null;session.ended_at=iso();session.opened=opened;session.completed=completed;event(`Fin de session : ${session.status}`);running=false;const finished=session;session=null;showReport(finished);try{await chrome.storage.local.set({lastScrollReport:finished});}catch{status('Sauvegarde locale impossible. Télécharge le JSON maintenant.');}render();}}
+$('detect').onclick=detect;$('start').onclick=start;$('stop').onclick=()=>{cancelled=true;generation++;status('Arrêt demandé. Aucune autre recherche ne sera ouverte.');};$('view').onclick=()=>focusRicardo().catch(e=>status(e.message));$('download').onclick=()=>{if(!lastReport)return;const url=URL.createObjectURL(new Blob([JSON.stringify(lastReport,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`Ricardo-Scroll-${lastReport.version}-${lastReport.started_at.replace(/[:.]/g,'-')}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 chrome.tabs.onRemoved.addListener(id=>{if(id===tabId){tabId=null;cancelled=true;generation++;status('Onglet Ricardo fermé. Parcours arrêté.');render();}});
-render();(async()=>{try{const {lastScrollReport}=await chrome.storage.local.get('lastScrollReport');if(['0.4.0','0.4.1'].includes(lastScrollReport?.version))showReport(lastScrollReport);}catch{}await detect();})();
+render();(async()=>{try{const {lastScrollReport}=await chrome.storage.local.get('lastScrollReport');if(['0.4.0','0.4.1','0.5.0'].includes(lastScrollReport?.version))showReport(lastScrollReport);}catch{}await detect();})();

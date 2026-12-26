@@ -1,34 +1,36 @@
-# Ricardo Scroll V0.4.1
+# Ricardo Scroll V0.5
 
-Extension Chrome Manifest V3. V0.3 validée sur le compte réel : 4/4 recherches ouvertes automatiquement. La V0.4.1 conserve le défilement et sélectionne la liste horizontale au début de chaque recherche.
+Extension Chrome pour parcourir les recherches favorites et obtenir une liste d’annonces avec photos et liens. La V0.5 ne calcule pas encore la valeur de revente et ne classe pas les annonces par rentabilité.
 
-## Mise à jour
+## Mise à jour depuis V0.4.1
 
-Extraire le ZIP et remplacer les fichiers du dossier `ricardo-scroll-extension` déjà chargé dans Chrome. Ouvrir `chrome://extensions/` puis recharger Ricardo Scroll avec la flèche circulaire. Fermer le panneau précédent, vérifier la version 0.4.1 et cliquer sur R. Les permissions restent celles de la V0.4.
-
-## Affichage des annonces
-
-« Liste horizontale » est sélectionné par défaut. « Tuiles » permet de revenir à la grille. Le choix utilise les contrôles de Ricardo qui peuvent aussi conserver cette préférence. Pour le test, sélectionner 10 s et cliquer sur « Voir Ricardo » pendant le parcours.
-
-Sur chaque page de résultats reconnue, l’extension vérifie le mode actif et clique au plus une fois sur le bouton d’affichage choisi. La minuterie démarre après cette étape. Si le sélecteur manque ou reste ambigu, le parcours conserve la vue courante et le signale. Dans la vue liste demandée, le retour à la ligne est activé sur les titres reconnus au début du défilement et à chaque pas. Aucun texte n’est inventé, aucune fiche n’est ouverte. Il faut que le texte complet existe déjà dans la page.
-
-Le journal indique la vue confirmée ou non. Le JSON inclut le mode demandé dans `layout`, puis `layout_status`, `layout_detail`, `layout_clicked` et `title_elements_max` par recherche. Ce dernier indicateur compte les éléments de titre reconnus lors du contrôle le plus fourni. Il ne certifie pas la présence de tous les titres ni leur intégralité. Les titres des annonces ne sont pas enregistrés.
+1. Ferme l’ancien tableau de bord. Décompresse le ZIP et copie tout le contenu de `ricardo-scroll-extension` dans le dossier déjà chargé par Chrome. Remplace les fichiers existants et ajoute le nouveau fichier `collection.js`.
+2. Dans `chrome://extensions/`, clique sur la flèche circulaire de Ricardo Scroll. Vérifie que Chrome indique 0.5.0. Pour une première installation, active le mode développeur puis sélectionne le dossier contenant `manifest.json` avec « Charger l’extension non empaquetée ».
+3. Clique sur R dans ton profil Chrome connecté à Ricardo. La détection des recherches est automatique. Clique sur **Démarrer la collecte** et garde le tableau de bord ouvert.
 
 ## Utilisation
 
-1. Cliquer sur l'icône R. Le panneau s'ouvre et détecte les recherches favorites depuis le compte Ricardo, comme en V0.3.
-2. Vérifier la liste, choisir durée maximale et vitesse, puis Démarrer le parcours. Le mode de test est 10 secondes, les autres durées 30, 60, 90, 120 et 180 s. Les vitesses sont 150, 300 et 600 px par pas d'environ une seconde. La vitesse réelle peut être inférieure si Chrome ralentit les onglets inactifs ou si la page est lente.
-3. Chaque recherche reconnue est ouverte dans le même onglet Ricardo, ramenée en haut, puis défilée par pas bornés. Après trois observations consécutives du bas stable de la page, le parcours passe à la suivante, sans attendre la durée maximale. Il ne clique jamais sur une pagination ni sur une annonce. Une page sans défilement possible est indiquée « Déjà en bas / page courte », sans prétendre avoir défilé.
-4. « Voir Ricardo » permet de voir le défilement réel. L'icône R ramène au panneau. « Arrêter » interrompt les pas et recherches suivants ; l'opération déjà déclenchée peut se terminer. Fermer le panneau arrête le parcours.
-5. Le rapport affiche les recherches ouvertes et parcourues, les pixels parcourus (déplacement mesuré, hors remise en haut), les durées et les événements. Télécharger JSON exporte le dernier rapport, conservé localement. Ce JSON est un diagnostic de session, pas un fichier d'annonces compatible avec l'analyse de flipping.
+Un seul onglet Ricardo sert au parcours. La vue par défaut est la liste horizontale avec retour à la ligne. Si le sélecteur manque, la vue courante reste active et le journal le signale. Ricardo peut conserver le choix d’affichage. La vitesse cible est de 300 px/s pendant 60 s au maximum par recherche. Trois mesures consécutives en bas d’une page de hauteur stable permettent de passer à la suivante plus tôt. Le temps de lecture de la page est pris en compte. La vitesse réelle peut varier selon Chrome. Le mode 10 s permet un test court mais peut manquer des photos.
 
-## Sécurité et limites
+Le compteur déduplique les identifiants entre les recherches. Après le parcours, filtre par titre ou identifiant, copie un titre ou clique sur **Voir sur Ricardo** pour vérifier toi-même le prix et l’état de la vente. **Télécharger JSON** exporte en une fois le rapport et le diagnostic. Une interruption ou un arrêt manuel conserve les données déjà lues si le tableau de bord reste ouvert. Fermer le tableau de bord en cours de parcours peut faire perdre la collecte.
 
-- Lecture des liens visibles des favoris, accès uniquement aux deux hôtes HTTPS Ricardo. Utilisation du DOM de la page normale, pas d'API ni extraction de résultats, pas de cookies ou mots de passe. Aucun téléchargement automatique, achat, enchère ou modification de favoris.
-- Arrêt sur page inattendue, marqueur de résultats absent, challenge ou connexion détectés, déplacement bloqué ou onglet fermé. Aucun contournement de CAPTCHA. Respecter les conditions d'utilisation de Ricardo.
-- Les timers s'exécutent depuis le panneau Chrome. Une seconde est un intervalle cible ; le navigateur peut ralentir un onglet en arrière-plan. Le défilement ne couvre que la page courante et sa durée maximale ; il ne garantit pas de parcourir toutes les annonces ou toutes les pages. La détection des favoris ne garantit pas de compter les favoris non rendus dans le DOM.
-- 27 tests sur pages et contrôleur Chrome simulés. Les sélecteurs des deux boutons et la limite de deux lignes en grille ont été contrôlés sur la recherche publique « konvolut ». Le basculement dans le profil Chrome connecté reste à valider. Une liste peut afficher moins d’annonces à durée égale.
+## Ce que contient le rapport
 
-Commande de développement facultative avec Node.js récent sans dépendances
+- `batch_id`, `searches`, `events` et `collection` identifient la session, sa couverture et les informations manquantes.
+- `articles` contient une fiche par identifiant, `task_ids` les identifiants uniques et `category_groups` les identifiants de chaque recherche. Un article peut figurer dans plusieurs recherches. Les indices commencent à 1.
+- `title_raw` garde le texte original disponible. `title_displayed` conserve le texte du titre dans la page. Un texte alternatif d’image peut compléter un titre finissant par des points si son début correspond, ou fournir un titre manquant. `title_source` précise la source. `title_truncated` signale des points de suspension et `title_clipped` un débordement visuel. Aucune mesure ne garantit que le vendeur a fourni le nom complet.
+- `url` mène à la fiche. `photo_url` désigne une miniature de cette annonce quand Ricardo l’a chargée. L’export contient le lien et non le fichier image. Les miniatures sont chargées depuis img.ricardostatic.ch lors de la consultation et peuvent expirer.
+- `auction_price_chf`, `bid_count`, `buy_now_chf` distinguent enchère et achat direct. `price_chf` reprend le montant d’enchère affiché en priorité, sinon l’achat direct. Ce montant n’est ni le prochain palier ni un prix de vente confirmé.
+- `condition_raw`, `shipping_raw`, `shipping_chf`, `end_raw` et `end_datetime` dépendent de ce qui est affiché et reconnu. Une donnée inconnue reste à null. `card_text_raw` permet une vérification. Les dates relatives se lisent à l’heure de la collecte.
 
-`node --test tests/*.test.cjs`
+## Limites et confidentialité
+
+Seule la page courante de chaque recherche est lue, y compris les annonces déjà présentes sous le bord de l’écran. Pas de pagination ni d’ouverture automatique des fiches. Un changement de page, des cartes non chargées ou un libellé inhabituel peuvent limiter la collecte. Le nombre de titres repérés ne donne pas le nombre d’annonces uniques.
+
+Aucune API Ricardo, lecture de cookies, enchère, prise de contact ou modification des favoris. En cas de connexion ou de vérification humaine détectée, le parcours s’arrête. Utilise **Voir Ricardo** pour effectuer la vérification toi-même puis relance la détection. Les autorisations restent limitées à scripting, storage et aux deux domaines HTTPS de Ricardo.
+
+Le dernier rapport reste dans le profil Chrome et le suivant le remplace. Si le stockage échoue, télécharge le JSON immédiatement. Il contient les noms des recherches, le texte des annonces et leurs liens. Il n’est pas envoyé automatiquement en dehors du profil.
+
+## Vérification
+
+Avec Node.js 24, lancer `node --test tests/*.test.cjs` dans le dossier de l’extension. Les tests simulent les cartes, les onglets, les interruptions et le temps de traitement. Sur un profil connecté, comparer une annonce mixte, sa photo et son titre à la fiche originale. Vérifier que le nombre d’articles correspond au nombre d’identifiants distincts du JSON.
