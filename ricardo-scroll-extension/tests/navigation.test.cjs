@@ -1,6 +1,6 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const {isRicardo,isSaved,isSearch,safeSearch,matchesSearch,inspectPage}=require('../navigation.js');const manifest=require('../manifest.json');
 const saved='https://ricardo.ch/fr/my-ricardo/saved/searches/';
-test('manifest V0.6.0 is scoped to the two Ricardo HTTPS hosts',()=>{assert.equal(manifest.version,'0.6.0');assert.deepEqual(manifest.host_permissions,['https://ricardo.ch/*','https://www.ricardo.ch/*']);assert.deepEqual(manifest.permissions,['scripting','storage']);});
+test('manifest V0.7.0 is scoped to the two Ricardo HTTPS hosts',()=>{assert.equal(manifest.version,'0.7.0');assert.deepEqual(manifest.host_permissions,['https://ricardo.ch/*','https://www.ricardo.ch/*']);assert.deepEqual(manifest.permissions,['scripting','storage']);});
 test('only official host',()=>{assert(isRicardo(saved));for(const u of ['http://ricardo.ch/','https://ricardo.ch.evil.test/','https://x:pass@ricardo.ch/','https://ricardo.ch:444/'])assert(!isRicardo(u));});
 test('exact saved searches path',()=>{assert(isSaved(saved));assert(!isSaved('https://ricardo.ch/fr/my-ricardo/saved/articles/'));});
 test('safe normal result routes, rejects listings and sensitive URLs',()=>{assert(isSearch('https://ricardo.ch/fr/s/lego/?price=20'));assert(!isSearch('https://ricardo.ch/fr/a/lego'));assert(!safeSearch('https://ricardo.ch/fr/s/lego/?token=abc'));assert(!safeSearch('https://other.test/fr/s/lego/'));});

@@ -12,7 +12,7 @@ function inspectPage(mode,step=0,expected=null,view=null){
  const official=raw=>{try{let u=new URL(raw,location.href);return u.protocol==='https:'&&['ricardo.ch','www.ricardo.ch'].includes(u.hostname)&&!u.username&&!u.password&&!u.port?u:null;}catch{return null;}};
  const path=location.pathname;
  const top=norm(document.title+' '+(document.body?.innerText||'').slice(0,1400));
- if(/captcha|challenge|verify|verification|login|signin|auth|callback/i.test(path)||/just a moment|verify (that )?you are human|verifiez que vous etes humain|verification de securite|sicherheitsuberprufung|access denied|acces refuse|too many requests|robot check|unusual traffic|checking your browser/.test(top)||document.querySelector('iframe[src*="captcha"],iframe[src*="challenges.cloudflare.com"],input[type="password"]'))return {state:'manual'};
+ if(/captcha|challenge|verify|verification|login|signin|auth|callback/i.test(path)||/captcha|one more step to access|just a moment|verify (that )?you are human|verifiez que vous etes humain|verification de securite|sicherheitsuberprufung|access denied|acces refuse|too many requests|robot check|unusual traffic|checking your browser/.test(top)||document.querySelector('iframe[src*="captcha"],iframe[src*="challenges.cloudflare.com"],input[type="password"]'))return {state:'manual'};
  if(['results','scroll','scrollStart','layout','layoutCheck','snapshot','nextPage','pageCheck'].includes(mode)){ 
    if(!/^\/(fr|de|it|en)\/s(?:\/|$)/.test(path))return {state:'unexpected'};
    // Require a normal search-page marker before any interaction or capture.

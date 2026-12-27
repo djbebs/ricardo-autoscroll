@@ -29,3 +29,9 @@ li.failed span:last-of-type{color:#8b3218;font-weight:650}
 .signals,.checks{font-size:13px;overflow-wrap:anywhere}.signals{color:#334963}.checks{color:#865014}
 #scope,#shipping{font-size:14px}#filter{flex-basis:180px}
 #cards{max-height:72vh}
+#readDetails{background:#086b64;color:white;border:0;font-size:14px}
+#detailStatus{flex:1 1 190px;font-size:14px;font-weight:600;overflow-wrap:anywhere}
+.detailWarn{padding:10px 12px;background:#fff3e8;border-left:3px solid #ba572c;color:#763210;border-radius:6px}
+.offer .facts{font-weight:650;overflow-wrap:anywhere}
+.offer details{margin:2px 0;font-size:14px}
+.description{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;padding:12px;background:#f3f6fa;border-radius:8px}

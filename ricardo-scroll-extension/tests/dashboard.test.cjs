@@ -1,12 +1,13 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const vm=require('node:vm');const fs=require('node:fs');const path=require('node:path');
-const source=['navigation.js','collection.js','selection.js','dashboard.js'].map(f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8')).join('\n');
-async function setup({challenge=false,stop=false,layoutFailure=false,layoutChallenge=false,lag=0,long=false,waitMode=null,delays=0,delayReason="tab_loading",abortWait=false,manualAtStart=false,maxPages=3,available=0,stale=false,verify=false,focus=[],loading=false,pending=false,missingUrl=false,stored=null,stopOnClose=false}={}){
+const source=['navigation.js','collection.js','selection.js','details.js','dashboard.js'].map(f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8')).join('\n');
+async function setup({detailLimit="",onDetail=null,challenge=false,stop=false,layoutFailure=false,layoutChallenge=false,lag=0,long=false,waitMode=null,delays=0,delayReason="tab_loading",abortWait=false,manualAtStart=false,maxPages=3,available=0,stale=false,verify=false,focus=[],loading=false,pending=false,missingUrl=false,stored=null,stopOnClose=false}={}){
  let now=100000,tabUrl='',offset=0,report=null,scrollCalls=0,updates=[],layoutCalls=[];const tasks=[{name:'A',url:'https://ricardo.ch/fr/s/a/'},{name:'B',url:'https://ricardo.ch/fr/s/b/'}];class VirtualDate extends Date{constructor(...a){super(...(a.length?a:[now]));}static now(){return now;}}
  const nodes={};const node=()=>({textContent:'',style:{},value:'',children:[],replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},click(){}});
  const document={getElementById(id){if(!nodes[id])nodes[id]=node();return nodes[id];},createElement:node};document.getElementById('delay').value='10';document.getElementById('speed').value='300';
- document.getElementById('pages').value=String(maxPages);
+ document.getElementById('detailLimit').value=detailLimit;document.getElementById('pages').value=String(maxPages);
  let context,nextClicks=0,checks=0;
  const chrome={tabs:{getCurrent:async()=>({id:2,active:true,windowId:4}),create:async({url})=>{tabUrl=url;return{id:1};},get:async()=>({id:1,url:missingUrl&&scrollCalls?undefined:tabUrl,active:true,windowId:4,status:loading&&scrollCalls?'loading':'complete',pendingUrl:pending&&scrollCalls?'https://ricardo.ch/fr/s/other/':undefined}),update:async(id,{url,active})=>{if(active)focus.push(id);if(url){tabUrl=url;offset=0;updates.push(url);}},onRemoved:{addListener(fn){this.close=fn;}}},scripting:{executeScript:async({args})=>{const [mode]=args;
+ if(onDetail&&/^\d+$/.test(mode))return [{result:onDetail(mode,nodes)}];
  if(available){
   const page=Number(new URL(tabUrl).searchParams.get('page')||1);
   const ids=['1234567890',String(1234568000+updates.length*10+page)];
@@ -184,5 +185,58 @@ test('stale cards and human verification on page two never trigger another click
    assert.equal(report.articles.length,2);assert.equal(report.searches[0].error_page,2);
    assert.equal(report.status,'Interrompue');
    assert.match(report.error,o.stale?/aucune nouvelle annonce/:/vérification humaine/);
+ }
+});
+const samplePage={state:'read',title:'Korg SP 250',block:"État\nD’occasion\nSans chargeur\nLivraison & Paiement\nColis, CHF 9.00"};
+test('automatic run only after success, one detail per ID, respects cap, continues on request',async()=>{
+ const ids=new Set();
+ const {report,nodes}=await setup({available:3,detailLimit:'5',onDetail:id=>{ids.add(id);return samplePage;}});
+ assert.equal(report.shortlist.count,7);
+ assert.equal(report.detail_run.read,5);assert.equal(ids.size,5);
+ assert.equal(report.articles.filter(a=>a.detail).length,5);
+ assert.match(nodes.detailStatus.textContent,/5 \/ 7/);
+ await nodes.readDetails.onclick();
+ assert.equal(report.detail_run.read,2);assert.equal(ids.size,7);
+ assert.equal(nodes.readDetails.disabled,true);
+ assert.equal(report.articles[0].detail.description_raw,'Sans chargeur');
+ assert.equal(report.status,'Terminée');
+});
+test('stop at CAPTCHA after first detail, restore v0.6 without rescanning, skip the first ID',async()=>{
+ const {report}=await setup({available:1});
+ report.version='0.6.0';
+ const first=report.shortlist.ids[0];
+ const {nodes}=await setup({stored:report,detailLimit:'all',onDetail:id=>id===first?samplePage:{state:'manual'}});
+ assert(!report.detail_run);
+ await nodes.readDetails.onclick();
+ assert.equal(report.detail_run.read,1);
+ assert.match(nodes.detailStatus.textContent,/vérification humaine/);
+ assert.equal(report.detail_run.current_id,report.shortlist.ids[1]);
+ assert.equal(report.status,'Terminée');
+ const ids=new Set();
+ const resumed=await setup({stored:report,detailLimit:'all',onDetail:id=>{ids.add(id);return samplePage;}});
+ await resumed.nodes.readDetails.onclick();
+ assert(!ids.has(first));assert.equal(ids.size,2);
+ assert.equal(report.version,'0.6.0');assert.equal(report.detail_run.version,'0.7.0');
+});
+test('late verification before next navigation stops in the same tab',async()=>{
+ let reads=0;
+ const {report,updates}=await setup({available:1,detailLimit:'all',onDetail:()=>++reads===3?{state:'manual'}:samplePage});
+ assert.equal(report.detail_run.read,1);
+ assert.match(report.detail_run.error,/humaine/);
+ assert.equal(updates.filter(url=>url.includes('/a/test-')).length,0);
+});
+test('manual stop while checking a detail prevents further navigation',async()=>{
+ const {report}=await setup({available:1,detailLimit:'10',onDetail:(_id,nodes)=>{nodes.stop.onclick();return samplePage;}});
+ assert.equal(report.detail_run.status,'Arrêt manuel');assert.equal(report.detail_run.read,0);
+});
+test('timeout shows cause and keeps previous search results',async()=>{
+ const {report,nodes}=await setup({available:1,detailLimit:'all',onDetail:()=>({state:'waiting'})});
+ assert.match(nodes.detailStatus.textContent,/20 s/);assert.equal(report.articles.length,3);
+ assert.equal(report.detail_run.read,0);assert.equal(report.detail_run.status,'Lecture interrompue');
+});
+test('disabled or interrupted search never triggers a detail navigation',async()=>{
+ for(const options of [{available:1,detailLimit:'0'},{available:1,challenge:true,detailLimit:'all'}]){
+   const {report}=await setup({...options,onDetail:()=>{throw Error('should never be called');}});
+   assert(!report.detail_run);
  }
 });

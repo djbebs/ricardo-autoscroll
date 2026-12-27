@@ -7,6 +7,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const iso=()=>new Date().toISOString();
 function event(message){if(session){session.events.push({at:iso(),message});$('log').textContent=session.events.map(e=>`${e.at}  ${e.message}`).join('\n');}}
 function render(){
+ updateDetails();
  $('pages').disabled=running;
  $('total').textContent=entries.length;$('opened').textContent=opened;$('progress').textContent=`${completed} / ${entries.length}`;$('bar').style.width=(entries.length?100*completed/entries.length:0)+'%';
  $('detect').disabled=running||detecting;$('start').disabled=running||detecting||!entries.length;$('stop').disabled=!running&&!detecting;$('view').disabled=tabId===null;$('delay').disabled=running;$('speed').disabled=running;$('layout').disabled=running;$('download').disabled=running||!lastReport;
@@ -297,11 +298,11 @@ async function scrollSearch(entry,record,url,g,index,ids){
 function preview(){
   const q=$('filter').value.toLowerCase().trim();
   const rank=new Map((lastReport?.shortlist?.ids||[]).map((id,i)=>[id,i+1]));
-  const selected=$('scope').value==='selected', ship=$('shipping').value;
+  const scope=$('scope').value,selected=scope!=='all', ship=$('shipping').value;
   const rows=(lastReport?.articles||[]).filter(a=>
-    (!selected||rank.has(a.id)) &&
-    (ship!=='delivery'||a.shipping_chf!=null) && (ship!=='pickup'||a.pickup_raw) &&
-    (!q||a.id.includes(q)||a.title_raw?.toLowerCase().includes(q)));
+    (!selected||rank.has(a.id)) && (scope!=='read'||a.detail) &&
+    (ship!=='delivery'||(a.detail?a.detail.options.some(o=>o.kind==='shipping'&&o.fee_chf!=null):a.shipping_chf!=null)) && (ship!=='pickup'||(a.detail?a.detail.options.some(o=>o.kind==='pickup'):a.pickup_raw)) &&
+    (!q||a.id.includes(q)||[a.title_raw,a.detail?.brand_raw,a.detail?.model_raw,a.detail?.description_raw].some(v=>v?.toLowerCase().includes(q))));
   if(selected)rows.sort((a,b)=>rank.get(a.id)-rank.get(b.id));
   $('count').textContent=rows.length?rows.length+' annonce'+(rows.length>1?'s':''):'Aucun résultat avec ces filtres.';
   $('cards').scrollTop=0;
@@ -346,10 +347,11 @@ function preview(){
       const totals=[];
       if(score.bid_with_shipping_chf!=null)totals.push('Enchère + port '+score.bid_with_shipping_chf.toFixed(2)+' CHF');
       if(score.direct_with_shipping_chf!=null)totals.push('Achat direct + port '+score.direct_with_shipping_chf.toFixed(2)+' CHF');
-      if(totals.length)line('cost',totals.join(' · '));
+      if(!a.detail&&totals.length)line('cost',totals.join(' · '));
       if(score.candidate)line('signals','À vérifier · '+score.reasons.join(' · '));
       if(score.checks.length)line('checks',score.checks.join(' · '));
     }
+    if(a.detail)displayDetail(body,a.detail);
     row.append(photo,body,actions);return row;
   });
   $('cards').replaceChildren(...parts);
@@ -377,6 +379,10 @@ function showInterruption(report){
  $('stopAction').textContent=(n!=null?n+' annonce'+(n===1?' conservée. ':'s conservées. '):'')+action;
 }
 function showReport(report){
+  if(!running&&report.detail_run?.status==='Lecture en cours'){
+    report.detail_run.status='Lecture interrompue';
+    report.detail_run.error='Le tableau de bord a été fermé ou rechargé. Relance la lecture des fiches restantes.';
+  }
   shortlist(report);
   showInterruption(report);
   const n=report.shortlist?.count||0;
@@ -410,7 +416,7 @@ async function start(){
  if(running||detecting||!entries.length)return;
  // Refresh a completed batch before rerunning, without reusing stale favourite URLs.
  if(opened>0){await detect();if(!entries.length||cancelled||running||detecting)return;}
- running=true;cancelled=false;const g=++generation;opened=0;completed=0;entries.forEach(e=>{e.state='En attente';e.layoutWarning=false;e.failure=null;});session={version:'0.6.0',batch_id:'RS-'+iso().replace(/[^0-9]/g,''),currency:'CHF',scope:'rendered_search_pages',pages_limit:[1,2,3,5,10].includes(Number($('pages').value))?Number($('pages').value):3,layout:$('layout').value==='grid'?'grid':'list',started_at:iso(),ended_at:null,duration_s:Number($('delay').value),speed_px_s:Number($('speed').value),total:entries.length,opened:0,completed:0,status:'En cours',searches:entries.map(e=>({name:e.name,status:'En attente',opened_at:null,scroll_started_at:null,scroll_elapsed_s:0,steps:0,article_count:0,distance_px:0,end_reason:null})),events:[]};
+ running=true;cancelled=false;const g=++generation;opened=0;completed=0;entries.forEach(e=>{e.state='En attente';e.layoutWarning=false;e.failure=null;});session={version:'0.7.0',batch_id:'RS-'+iso().replace(/[^0-9]/g,''),currency:'CHF',scope:'rendered_search_pages',pages_limit:[1,2,3,5,10].includes(Number($('pages').value))?Number($('pages').value):3,layout:$('layout').value==='grid'?'grid':'list',started_at:iso(),ended_at:null,duration_s:Number($('delay').value),speed_px_s:Number($('speed').value),total:entries.length,opened:0,completed:0,status:'En cours',searches:entries.map(e=>({name:e.name,status:'En attente',opened_at:null,scroll_started_at:null,scroll_elapsed_s:0,steps:0,article_count:0,distance_px:0,end_reason:null})),events:[]};
  inventory=newCollection(session);
  $('unique').textContent='0';$('duplicates').textContent='0';
  $('interruption').hidden=true;
@@ -465,7 +471,146 @@ async function start(){
      if(current.active&&isSearch(current.url))await chrome.tabs.update(returnId,{active:true});
    }catch{/* The user may have closed or moved the tab. */}
  }
- running=false;const finished=session;session=null;showReport(finished);try{await chrome.storage.local.set({lastScrollReport:finished});}catch{status('Sauvegarde locale impossible. Télécharge le JSON maintenant.');}render();}}
-$('detect').onclick=detect;$('start').onclick=start;$('stop').onclick=()=>{cancelled=true;generation++;status('Arrêt demandé. Aucune autre recherche ne sera ouverte.');};$('view').onclick=()=>focusRicardo().catch(e=>status(e.message));$('download').onclick=()=>{if(!lastReport)return;const url=URL.createObjectURL(new Blob([JSON.stringify(lastReport,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`Ricardo-Scroll-${lastReport.version}-${lastReport.started_at.replace(/[:.]/g,'-')}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
-chrome.tabs.onRemoved.addListener(id=>{if(id===tabId){tabId=null;cancelled=true;generation++;status('Onglet Ricardo fermé. Parcours arrêté.');render();}});
-render();(async()=>{try{const {lastScrollReport}=await chrome.storage.local.get('lastScrollReport');if(['0.4.0','0.4.1','0.5.0','0.5.1','0.5.2','0.5.3','0.6.0'].includes(lastScrollReport?.version))showReport(repairReport(lastScrollReport));}catch{}await detect();})();
+ const finished=session;session=null;
+ let saved=true;
+ try{await chrome.storage.local.set({lastScrollReport:finished});}
+ catch{saved=false;status('Sauvegarde locale impossible. Télécharge le JSON maintenant.');}
+ running=false;showReport(finished);
+ if(saved&&!cancelled&&finished.status==='Terminée'&&detailLimit())await runDetails();
+ }}
+$('detect').onclick=detect;$('start').onclick=start;$('stop').onclick=()=>{cancelled=true;generation++;status('Arrêt demandé. Aucune autre page ne sera ouverte.');};$('view').onclick=()=>focusRicardo().catch(e=>status(e.message));$('download').onclick=()=>{if(!lastReport)return;const url=URL.createObjectURL(new Blob([JSON.stringify(lastReport,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`Ricardo-Scroll-${lastReport.detail_run?.version||lastReport.version}-${lastReport.started_at.replace(/[:.]/g,'-')}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+chrome.tabs.onRemoved.addListener(id=>{if(id===tabId){tabId=null;if(running&&!session){render();return;}cancelled=true;generation++;status('Onglet Ricardo fermé. Parcours arrêté.');render();}});
+render();(async()=>{try{const {lastScrollReport}=await chrome.storage.local.get('lastScrollReport');if(['0.4.0','0.4.1','0.5.0','0.5.1','0.5.2','0.5.3','0.6.0','0.7.0'].includes(lastScrollReport?.version))showReport(repairReport(lastScrollReport));}catch{}await detect();})();
+
+function remainingOffers(report){
+ const index=new Map((report?.articles||[]).map(a=>[a.id,a]));
+ return (report?.shortlist?.ids||[]).map(id=>index.get(id)).filter(a=>a&&a.detail?.id!==a.id);
+}
+function detailLimit(){
+ const value=$('detailLimit').value;
+ return value==='all'?Infinity:['5','10','20'].includes(value)?Number(value):0;
+}
+function updateDetails(){
+ const run=lastReport?.detail_run;
+ const left=remainingOffers(lastReport).length;
+ const limit=detailLimit(),count=Math.min(left,limit);
+ $('detailLimit').disabled=running||detecting;
+ $('readDetails').disabled=running||detecting||!count;
+ $('readDetails').textContent=!left?'Aucune fiche en attente':!limit?'Lecture désactivée':'Lire les '+count+' fiche'+(count>1?'s':'')+' de la sélection';
+ const line=$('detailStatus');
+ const total=lastReport?.shortlist?.count||0;
+ line.className=run?.error?'detailWarn':'';
+ line.textContent=total?[(total-left)+' / '+total+' fiches lues',run?.status,run?.current_id?'Annonce '+run.current_id:'',run?.error,run?.storage_warning].filter(Boolean).join(' · '):'';
+}
+function displayDetail(body,d){
+ const add=(cls,text)=>{
+   const el=document.createElement('div');el.className=cls;el.textContent=text;body.append(el);
+ };
+ add('facts',[d.brand_raw,d.model_raw,d.condition_raw||'État non identifié'].filter(Boolean).join(' · '));
+ if(!d.options.length)add('checks','Mode de remise inconnu');
+ for(const o of d.options){
+   const notes=[o.text];
+   if(o.kind==='shipping'){
+     if(o.fee_chf==null)notes.push('Port à confirmer');
+     if(o.bid_subtotal_chf!=null)notes.push((d.bid_source==='search'?'Enchère de la liste':'Enchère de la fiche')+' avec port '+o.bid_subtotal_chf.toFixed(2)+' CHF');
+     if(o.direct_subtotal_chf!=null)notes.push((d.direct_source==='search'?'Achat direct de la liste':'Achat direct de la fiche')+' avec port '+o.direct_subtotal_chf.toFixed(2)+' CHF');
+   }
+   add(o.kind==='shipping'?'cost':'signals',notes.join(' · '));
+ }
+ if(d.flags.length)add('checks','À vérifier · '+d.flags.join(' · '));
+ const box=document.createElement('details'),label=document.createElement('summary');
+ label.textContent='Fiche Ricardo · '+new Date(d.read_at).toLocaleString('fr-CH');
+ const p=document.createElement('div');p.className='description';
+ p.textContent=[d.title_raw,d.auction_price_chf!=null?'Enchère relevée sur la fiche '+d.auction_price_chf.toFixed(2)+' CHF':'',
+   d.buy_now_chf!=null?'Achat direct relevé sur la fiche '+d.buy_now_chf.toFixed(2)+' CHF':'',
+   d.description_raw||'Description non reconnue. Ouvre l’annonce pour vérifier.'].filter(Boolean).join('\n');
+ box.append(label,p);body.append(box);
+}
+
+async function readDetailTab(id,article,g,recheck=false){
+ const deadline=Date.now()+20000;
+ let previous=null;
+ do{
+   guard(g);
+   const t=await chrome.tabs.get(id).catch(()=>null);
+   guard(g);
+   if(!t)throw Error('Onglet des fiches fermé. Relance la lecture des fiches.');
+   if(!t.pendingUrl&&t.status==='complete'){
+     if(!offerURL(t.url,article.id))throw Error('Page inattendue ou connexion requise. Vérifie l’onglet Ricardo.');
+     const [frame]=await chrome.scripting.executeScript({target:{tabId:id},func:inspectOffer,args:[article.id]});
+     guard(g);
+     const page=frame?.result;
+     if(page?.state==='manual')throw Error('Connexion ou vérification humaine détectée. Termine-la dans l’onglet Ricardo, puis relance la lecture des fiches.');
+     if(page?.state==='dialog'||page?.state==='unexpected')throw stateError(page.state);
+     if(page?.state==='read'&&page.title&&page.block){
+       const data=parseOffer(page,article);
+       if(data&&(recheck||previous===page.block))return data;
+       previous=page.block;
+     }
+   }
+   if(recheck)throw Error('L’onglet des fiches a changé. Vérifie-le avant de reprendre.');
+   await sleep(750);
+ }while(Date.now()<deadline);
+ throw Error('Fiche non reconnue après 20 s. Vérifie son chargement et le format de la page dans Ricardo.');
+}
+
+async function runDetails(){
+ if(running||detecting||!lastReport)return;
+ const report=lastReport;
+ const queue=remainingOffers(report).slice(0,detailLimit());
+ if(!queue.length)return;
+ running=true;cancelled=false;
+ const g=++generation;
+ const run=report.detail_run={version:'0.7.0',started_at:iso(),status:'Lecture en cours',planned:queue.length,read:0};
+ const checkpoint=async()=>{
+   try{await chrome.storage.local.set({lastScrollReport:report});}
+   catch{run.storage_warning='Sauvegarde locale impossible. Télécharge le JSON avant de fermer.';}
+ };
+ const log=message=>report.events.push({at:iso(),message});
+ let workTab=null,previous=null;
+ render();
+ try{
+   await checkpoint();
+   for(const a of queue){
+     guard(g);
+     run.current_id=a.id;
+     updateDetails();
+     status('Lecture des fiches · '+(run.read+1)+' / '+queue.length+' · '+a.title_raw);
+     const url=offerURL(a.url,a.id);
+     if(!url)throw Error('Lien Ricardo non confirmé pour cette annonce.');
+     if(workTab===null){
+       workTab=(await chrome.tabs.create({url,active:false})).id;
+     }else{
+       await sleep(3000);
+       run.current_id=previous.id;
+       await readDetailTab(workTab,previous,g,true);
+       run.current_id=a.id;
+       guard(g);
+       await chrome.tabs.update(workTab,{url});
+     }
+     const data=await readDetailTab(workTab,a,g);
+     guard(g);
+     a.detail=data;
+     previous=a;
+     run.read++;
+     log('Fiche lue · '+a.id);
+     run.current_id=null;
+     updateDetails();
+     await checkpoint();
+   }
+   guard(g);
+   run.status=remainingOffers(report).length?'Lot terminé':'Lecture terminée';
+ }catch(e){
+   run.status=cancelled?'Arrêt manuel':'Lecture interrompue';
+   run.error=cancelled?'Arrêt demandé. Les fiches déjà lues sont conservées.':String(e.message||e);
+ }finally{
+   run.ended_at=iso();
+   log([run.status,run.current_id,run.error].filter(Boolean).join(' · '));
+   await checkpoint();
+   running=false;
+   showReport(report);
+   status($('detailStatus').textContent);
+ }
+}
+$('readDetails').onclick=runDetails;
+$('detailLimit').onchange=updateDetails;
