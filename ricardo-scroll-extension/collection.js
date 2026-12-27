@@ -106,7 +106,7 @@ function fields(card) {
 function newCollection(report) {
   const articles=new Map();
   const groups=report.searches.map((search,index)=>({search_index:index+1,name:search.name,ids:new Set()}));
-  function add(sample,index,time){
+  function add(sample,index,time,page=1){
     const group=groups[index], record=report.searches[index];
     const rows=sample.cards||[];
     record.cards_max=Math.max(record.cards_max||0,rows.length);
@@ -135,6 +135,10 @@ function newCollection(report) {
         if(fresh.photo_url)existing.photo_url=fresh.photo_url;
         if(fresh.card_text_raw)existing.card_text_raw=fresh.card_text_raw;
       }
+      const article=articles.get(row.id);
+      const pages=article.pages_by_search??={};
+      const seen=pages[index+1]??=[];
+      if(!seen.includes(page))seen.push(page);
       group.ids.add(row.id);
     }
     record.article_count=group.ids.size;
@@ -149,6 +153,8 @@ function newCollection(report) {
   }
   function finish(){
     report.collection=stats();
+    report.collection.duplicates_across_pages=[...articles.values()].reduce((n,a)=>
+      n+Object.values(a.pages_by_search).reduce((t,p)=>t+p.length-1,0),0);
     report.articles=[...articles.values()];
     report.task_ids=[...articles.keys()];
     report.category_groups=groups.map(g=>({name:g.name,search_index:g.search_index,task_ids:[...g.ids]}));

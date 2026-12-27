@@ -1,11 +1,31 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const vm=require('node:vm');const fs=require('node:fs');const path=require('node:path');
-const source=['navigation.js','collection.js','dashboard.js'].map(f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8')).join('\n');
-async function setup({challenge=false,stop=false,layoutFailure=false,layoutChallenge=false,lag=0,long=false,waitMode=null,delays=0,delayReason="tab_loading",abortWait=false,manualAtStart=false,focus=[],loading=false,pending=false,missingUrl=false,stored=null,stopOnClose=false}={}){
+const source=['navigation.js','collection.js','selection.js','dashboard.js'].map(f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8')).join('\n');
+async function setup({challenge=false,stop=false,layoutFailure=false,layoutChallenge=false,lag=0,long=false,waitMode=null,delays=0,delayReason="tab_loading",abortWait=false,manualAtStart=false,maxPages=3,available=0,stale=false,verify=false,focus=[],loading=false,pending=false,missingUrl=false,stored=null,stopOnClose=false}={}){
  let now=100000,tabUrl='',offset=0,report=null,scrollCalls=0,updates=[],layoutCalls=[];const tasks=[{name:'A',url:'https://ricardo.ch/fr/s/a/'},{name:'B',url:'https://ricardo.ch/fr/s/b/'}];class VirtualDate extends Date{constructor(...a){super(...(a.length?a:[now]));}static now(){return now;}}
  const nodes={};const node=()=>({textContent:'',style:{},value:'',children:[],replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},click(){}});
  const document={getElementById(id){if(!nodes[id])nodes[id]=node();return nodes[id];},createElement:node};document.getElementById('delay').value='10';document.getElementById('speed').value='300';
- let context;
+ document.getElementById('pages').value=String(maxPages);
+ let context,nextClicks=0,checks=0;
  const chrome={tabs:{getCurrent:async()=>({id:2,active:true,windowId:4}),create:async({url})=>{tabUrl=url;return{id:1};},get:async()=>({id:1,url:missingUrl&&scrollCalls?undefined:tabUrl,active:true,windowId:4,status:loading&&scrollCalls?'loading':'complete',pendingUrl:pending&&scrollCalls?'https://ricardo.ch/fr/s/other/':undefined}),update:async(id,{url,active})=>{if(active)focus.push(id);if(url){tabUrl=url;offset=0;updates.push(url);}},onRemoved:{addListener(fn){this.close=fn;}}},scripting:{executeScript:async({args})=>{const [mode]=args;
+ if(available){
+  const page=Number(new URL(tabUrl).searchParams.get('page')||1);
+  const ids=['1234567890',String(1234568000+updates.length*10+page)];
+  if(mode==='snapshot')return [{result:{state:'snapshot',cards:[],pagination:{status:page<available?'next':'last',page}}}];
+  if(mode==='nextPage'){
+    nextClicks++;checks=0;
+    const next=new URL(tabUrl);next.searchParams.set('page',String(page+1));tabUrl=next.href;
+    return [{result:{state:'requested'}}];
+  }
+  if(mode==='pageCheck'){
+    if(verify)return [{result:{state:'manual'}}];
+    checks++;
+    return [{result:{state:'page',page,ids:checks===1?[]:stale?ids.slice(0,1):ids}}];
+  }
+  if(mode==='scrollStart'){
+    offset=0;
+    return [{result:{state:'ready',cards:ids.map(id=>({id,url:'https://ricardo.ch/fr/a/test-'+id+'/',title:'Korg SP 250',text:'Korg SP 250\n20.00\n(0 enchère)'}))}}];
+  }
+ }
  if(mode==='scrollStart'&&manualAtStart)return [{result:{state:'manual'}}];
  if(mode===waitMode && updates.length===2 && delays-->0){
    if(abortWait)nodes.stop.onclick();
@@ -16,7 +36,7 @@ async function setup({challenge=false,stop=false,layoutFailure=false,layoutChall
  if(mode==='layoutCheck')return [{result:{state:'confirmed'}}];
  if(mode==='saved')return [{result:{state:'saved',entries:tasks}}];if(mode==='results')return [{result:{state:'results'}}];if(mode==='scrollStart'){offset=0;return [{result:{state:'ready',cards:[{id:'1234567890',url:'https://ricardo.ch/fr/a/outil-1234567890/',title:'Outil 18V',text:'Outil 18V\n20.00\n(1 enchère)'}]}}];}
  if(mode==='snapshot')return [{result:{state:'snapshot',cards:[]}}];if(mode==='scroll'){scrollCalls++;if(challenge&&scrollCalls===2)return [{result:{state:'manual'}}];now+=lag;const before=offset;offset=Math.min(long?10000:600,offset+args[1]);if(stopOnClose&&scrollCalls===1)chrome.tabs.onRemoved.close(1);if(stop&&scrollCalls===1)nodes.stop.onclick();return [{result:{state:'scrolled',before,after:offset,viewport:400,height:1000,bottom:!long&&offset===600}}];}throw Error('Unexpected mode');}},storage:{local:{get:async()=>({lastScrollReport:stored}),set:async({lastScrollReport})=>{report=lastScrollReport;}}}};
- context=vm.createContext({document,chrome,URL,Date:VirtualDate,setTimeout:(fn,ms)=>{now+=ms;queueMicrotask(fn);},console});vm.runInContext(source,context);for(let i=0;i<100&&nodes.start.disabled;i++)await new Promise(setImmediate);assert.equal(nodes.total.textContent,2);assert.equal(nodes.start.disabled,false);if(!stored)await nodes.start.onclick();return {report,updates,scrollCalls,layoutCalls,nodes};
+ context=vm.createContext({document,chrome,URL,Date:VirtualDate,setTimeout:(fn,ms)=>{now+=ms;queueMicrotask(fn);},console});vm.runInContext(source,context);for(let i=0;i<100&&nodes.start.disabled;i++)await new Promise(setImmediate);assert.equal(nodes.total.textContent,2);assert.equal(nodes.start.disabled,false);if(!stored)await nodes.start.onclick();return {report,updates,scrollCalls,layoutCalls,nodes,nextClicks};
 }
 test('controller opens and scrolls every detected search, including final search',async()=>{const {report,updates}=await setup();assert.equal(updates.length,2);assert.equal(report.completed,2);assert.equal(report.opened,2);assert.equal(report.status,'Terminée');assert.equal(report.searches[0].distance_px,600);assert.equal(report.searches[1].distance_px,600);assert.equal(report.searches[1].end_reason,'page_end');});
 test('controller stops at challenge without opening next search',async()=>{const {report,updates}=await setup({challenge:true});assert.equal(updates.length,1);assert.equal(report.opened,1);assert.equal(report.completed,0);assert.equal(report.status,'Interrompue');assert.match(report.error,/vérification humaine/);});
@@ -138,6 +158,31 @@ test('closing Ricardo is distinguished from pressing Stop',async()=>{
  assert.match(closed.nodes.stopReason.textContent,/fermé/);
  assert.equal(closed.report.searches[0].error_code,'tab_closed');
  const manual=await setup({stop:true});
- assert.equal(manual.nodes.stopHeading.textContent,'Arrêt manuel · A');
+ assert.equal(manual.nodes.stopHeading.textContent,'Arrêt manuel · A · page 1');
  assert.match(manual.nodes.stopReason.textContent,/demandé/);
+});
+test('three simulated pages per search group including temporary empty results and shared offers',async()=>{
+ const {report,nextClicks,nodes}=await setup({available:3});
+ assert.equal(report.status,'Terminée');assert.equal(nextClicks,4);assert.equal(report.pages_completed,6);
+ assert.equal(report.articles.length,7);assert.equal(report.shortlist.count,7);
+ assert.equal(report.collection.duplicates_across_pages,4);assert.equal(report.collection.duplicates_across_searches,1);
+ assert.equal(report.searches[0].article_count,4);assert.equal(report.searches[1].pagination_end,'last');
+ assert.equal(report.articles[0].pages_by_search[1].join(','),'1,2,3');
+ assert.equal(nodes.cards.children.length,7);
+});
+test('page setting bounds clicks and an earlier last page is respected',async()=>{
+ for(const [available,maxPages,n] of [[2,3,2],[7,3,3],[5,1,1]]){
+  const {report,nextClicks}=await setup({available,maxPages});
+  assert.equal(report.pages_completed,n*2);assert.equal(nextClicks,2*(n-1));
+  assert.equal(report.searches[0].pagination_end,available<=maxPages?'last':'limit');
+ }
+});
+test('stale cards and human verification on page two never trigger another click',async()=>{
+ for(const o of [{stale:true},{verify:true}]){
+   const {report,nextClicks}=await setup({available:3,...o});
+   assert.equal(nextClicks,1);assert.equal(report.pages_completed,1);
+   assert.equal(report.articles.length,2);assert.equal(report.searches[0].error_page,2);
+   assert.equal(report.status,'Interrompue');
+   assert.match(report.error,o.stale?/aucune nouvelle annonce/:/vérification humaine/);
+ }
 });

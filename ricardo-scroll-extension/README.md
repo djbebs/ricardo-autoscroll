@@ -1,52 +1,34 @@
-# Ricardo Scroll V0.5.3
+# Ricardo Scroll V0.6
 
-Extension Chrome pour parcourir les recherches favorites et obtenir une liste d’annonces avec photos et liens. La V0.5.3 ne calcule pas encore la valeur de revente et ne classe pas les annonces par rentabilité.
+Extension Chrome Manifest V3. Elle parcourt les pages de chaque recherche favorite, regroupe les annonces par identifiant Ricardo et propose des pistes à vérifier.
 
-## Mise à jour depuis V0.5.2, V0.5.1, V0.5 ou V0.4.1
+## Installation et test
 
-1. Ferme l’ancien tableau de bord. Décompresse le ZIP et copie tout le contenu de `ricardo-scroll-extension` dans le dossier déjà chargé par Chrome. Remplace les fichiers existants.
-2. Dans `chrome://extensions/`, clique sur la flèche circulaire de Ricardo Scroll. Vérifie que Chrome indique 0.5.3. Pour une première installation, active le mode développeur puis sélectionne le dossier contenant `manifest.json` avec « Charger l’extension non empaquetée ».
-3. Clique sur R dans ton profil Chrome connecté à Ricardo. La détection des recherches est automatique. Clique sur **Démarrer la collecte** et garde le tableau de bord ouvert.
+1. Ferme l’ancien tableau de bord. Décompresse le ZIP et copie tout le contenu de ricardo-scroll-extension dans le dossier déjà chargé par Chrome, y compris le nouveau fichier selection.js.
+2. Dans chrome://extensions/ clique sur la flèche circulaire de Ricardo Scroll et vérifie la version 0.6.0. Pour une première installation, active le mode développeur et charge le dossier contenant manifest.json.
+3. Clique sur R dans ton profil connecté à Ricardo. Le dernier rapport présent dans le même profil est automatiquement reclassé. Une ancienne collecte conserve son numéro de version et ne contient que ses pages d’origine.
+4. Clique sur « Démarrer la collecte ». Laisse Ricardo au premier plan pour les photos et garde le tableau de bord ouvert. Pour interrompre, reviens au tableau de bord et clique sur « Arrêter ». Télécharge le JSON pour garder le rapport avant le prochain parcours.
 
-## Correction des titres
+## Pagination
 
-La V0.5.3 exclut les badges comme « Proche » de la détection du titre. À la réouverture, elle récupère aussi les titres masqués par un badge dans le texte du dernier rapport local si ce texte est exploitable. Cette correction s’applique à l’affichage et au téléchargement du rapport. Elle ne modifie ni le fichier déjà exporté ni les annonces. Le champ `corrected_titles` compte les corrections sur un ancien rapport. Les annonces avec un titre identique mais un identifiant différent restent distinctes.
+Les réglages initiaux sont la liste horizontale, trois pages maximum par recherche, 60 s maximum de défilement par page à 300 px/s. La limite peut être de 1, 2, 3, 5 ou 10 pages. Chaque recherche commence en page 1 en conservant les filtres. Les chargements de pages s’ajoutent au temps de défilement. Le parcours avance quand il atteint le bas de page stable ou la durée limite. Une courte durée peut laisser des photos ou annonces non chargées.
 
-## Comprendre une interruption
+Le parcours utilise le numéro suivant ou la flèche active dans la pagination de Ricardo. Aucun clic si le contrôle est absent ou ambigu. Après un clic, l’extension vérifie le numéro, les filtres et deux lectures stables des identifiants avec au moins un nouveau résultat dans la recherche. Si la transition ne peut pas être confirmée en 20 s, elle s’arrête avec un diagnostic. Si aucune pagination n’est reconnue, elle passe au favori suivant et signale ce constat. La fin de la collecte ne garantit donc pas une couverture exhaustive du catalogue.
 
-Le motif apparaît sous la recherche concernée et dans le rapport, avec le nombre d’annonces conservées et la prochaine action. Le rapport conserve ce message après réouverture tant qu’il reste dans ce profil Chrome. Le rapport précédent est identifié par sa version. Une nouvelle collecte remplace le précédent rapport.
+## Présélection
 
-Chrome peut encore signaler un chargement quand une liste est déjà lisible. La V0.5.2 permet de lire une recherche en chargement si l’adresse attendue correspond, si aucune navigation n’est en attente et si le document présente les repères de résultats. Elle conserve les contrôles de sécurité et reste arrêtée devant une vérification humaine. Le journal distingue désormais l’absence d’adresse d’une navigation en attente. La V0.5.1 les regroupait avec le chargement.
+Chaque annonce reçoit une priorité de lecture locale. Les signaux sont la marque ou gamme reconnue (+3), une référence possible (+3), un lot (+1), la proximité indiquée par Ricardo avec retrait (+2), et le prix avec envoi jusqu’à 40 CHF (+2) ou 100 CHF (+1). Un retrait sans tarif d’envoi ni signal de proximité retire un point. Les accessoires perdent trois points. Les titres signalant certains défauts ou incertitudes perdent cinq points et sont exclus de la sélection. Avec un titre et un prix, au moins un indice de marque, de référence ou de lot et cinq points minimum, une annonce rejoint la présélection. Les seuils servent au tri et ne définissent aucun budget.
 
-Dans l’export, chaque recherche interrompue indique le motif dans `error`, la phase dans `error_phase` et le code dans `error_code`. Pour une lecture expirée, `wait_s` mesure l’attente effective. Le compteur `reads_while_loading` indique les lectures réussies durant un chargement, quand il y en a.
+Les règles de texte sont imparfaites. Le classement ne vérifie ni la description complète, ni le fonctionnement, ni les comparables suisses. Il ne constitue pas une estimation de marge ou une recommandation d’achat. Les montants avec port additionnent chaque prix et le tarif reconnu. Les autres frais et trajets restent à chiffrer. « Toutes les annonces » permet de retrouver les autres résultats. Les liens ouvrent la fiche Ricardo à ta demande.
 
-## Utilisation
+## Rapport et confidentialité
 
-Un seul onglet Ricardo sert au parcours. Ricardo passe au premier plan au démarrage pour favoriser le chargement des miniatures. Laisse cet onglet visible. Le tableau de bord reprend la main à la fin si tu n’as pas changé d’onglet. Pour interrompre manuellement la collecte, reviens au tableau de bord et clique sur **Arrêter**.
+Le JSON garde articles, task_ids et category_groups. Chaque annonce comporte screening et pages_by_search (indices de recherche à partir de 1). shortlist.ids donne l’ordre des pistes. Les montants d’enchère et d’achat direct restent séparés. Un envoi inconnu reste à null. Le titre original disponible est conservé, sans garantie d’intégralité. Les miniatures sont des liens en ligne qui peuvent expirer.
 
-Si la page est temporairement indisponible au début, pendant le défilement ou lors de la lecture finale, l’extension attend et réessaie pendant environ 12 secondes. Elle ne recharge pas la page. Le journal et le champ `read_delays` précisent la phase et le type de blocage observé. Une vérification humaine détectée ou une page inattendue interrompt le parcours sans nouvel essai automatique.
+Chaque recherche contient pages, pagination_end et les diagnostics éventuels. pages_completed compte les pages traitées, y compris celles limitées par la durée. Les doublons entre pages d’une même recherche sont comptés séparément des doublons entre recherches. Le dernier rapport reste local au profil Chrome. En cas d’échec du stockage, télécharger le JSON avant de fermer le tableau de bord.
 
-La vue par défaut est la liste horizontale avec retour à la ligne. Si le sélecteur manque, la vue courante reste active et le journal le signale. Ricardo peut conserver le choix d’affichage. La vitesse cible est de 300 px/s pendant 60 s au maximum par recherche. Trois mesures consécutives en bas d’une page de hauteur stable permettent de passer à la suivante plus tôt. Le temps de lecture de la page est pris en compte. La vitesse réelle peut varier selon Chrome. Le mode 10 s permet un test court mais peut manquer des photos.
+Aucune API Ricardo, aucun accès aux cookies, aucune enchère ni modification des favoris. Une vérification humaine détectée arrête le parcours. La session Chrome et les permissions restent celles de la V0.5.3.
 
-Le compteur déduplique les identifiants entre les recherches. Après le parcours, filtre par titre ou identifiant, copie un titre ou clique sur **Voir sur Ricardo** pour vérifier toi-même le prix et l’état de la vente. **Télécharger JSON** exporte en une fois le rapport et le diagnostic. Une interruption ou un arrêt manuel conserve les données déjà lues si le tableau de bord reste ouvert. Fermer le tableau de bord en cours de parcours peut faire perdre la collecte.
+## Tests
 
-## Ce que contient le rapport
-
-- `batch_id`, `searches`, `events` et `collection` identifient la session, sa couverture et les informations manquantes.
-- `articles` contient une fiche par identifiant, `task_ids` les identifiants uniques et `category_groups` les identifiants de chaque recherche. Un article peut figurer dans plusieurs recherches. Les indices commencent à 1.
-- `title_raw` garde le texte original disponible. `title_displayed` conserve le texte du titre dans la page. Un texte alternatif d’image peut compléter un titre finissant par des points si son début correspond, ou fournir un titre manquant. `title_source` précise la source. `title_truncated` signale des points de suspension et `title_clipped` un débordement visuel. Aucune mesure ne garantit que le vendeur a fourni le nom complet.
-- `url` mène à la fiche. `photo_url` désigne une miniature de cette annonce quand Ricardo l’a chargée. L’export contient le lien et non le fichier image. Les miniatures sont chargées depuis img.ricardostatic.ch lors de la consultation et peuvent expirer.
-- `auction_price_chf`, `bid_count`, `buy_now_chf` distinguent enchère et achat direct. `price_chf` reprend le montant d’enchère affiché en priorité, sinon l’achat direct. Ce montant n’est ni le prochain palier ni un prix de vente confirmé.
-- `condition_raw`, `shipping_raw`, `shipping_chf`, `pickup_raw` (lieu de retrait), `end_raw` et `end_datetime` dépendent de ce qui est affiché et reconnu. Une donnée inconnue reste à null. `card_text_raw` permet une vérification. Les dates relatives se lisent à l’heure de la collecte.
-
-## Limites et confidentialité
-
-Seule la page courante de chaque recherche est lue, y compris les annonces déjà présentes sous le bord de l’écran. Pas de pagination ni d’ouverture automatique des fiches. Un changement de page, des cartes non chargées ou un libellé inhabituel peuvent limiter la collecte. Le nombre de titres repérés ne donne pas le nombre d’annonces uniques.
-
-Aucune API Ricardo, lecture de cookies, enchère, prise de contact ou modification des favoris. En cas de connexion ou de vérification humaine détectée, le parcours s’arrête. Utilise **Voir Ricardo** pour effectuer la vérification toi-même puis relance la détection. Les autorisations restent limitées à scripting, storage et aux deux domaines HTTPS de Ricardo.
-
-Le dernier rapport reste dans le profil Chrome et le suivant le remplace. Si le stockage échoue, télécharge le JSON immédiatement. Il contient les noms des recherches, le texte des annonces et leurs liens. Il n’est pas envoyé automatiquement en dehors du profil.
-
-## Vérification
-
-Avec Node.js 24, lancer `node --test tests/*.test.cjs` dans le dossier de l’extension. Les tests simulent les cartes, les onglets, les interruptions et le temps de traitement. Sur un profil connecté, comparer une annonce mixte, sa photo et son titre à la fiche originale. Vérifier que le nombre d’articles correspond au nombre d’identifiants distincts du JSON.
+Avec Node.js 24, lancer node --test tests/*.test.cjs. Les tests simulent Chrome et les pages. Un passage de la page 1 à la page 2 a été observé sur la recherche publique konvolut. Le parcours complet connecté reste à valider sur le profil utilisateur.

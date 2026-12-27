@@ -13,7 +13,7 @@ function inspectPage(mode,step=0,expected=null,view=null){
  const path=location.pathname;
  const top=norm(document.title+' '+(document.body?.innerText||'').slice(0,1400));
  if(/captcha|challenge|verify|verification|login|signin|auth|callback/i.test(path)||/just a moment|verify (that )?you are human|verifiez que vous etes humain|verification de securite|sicherheitsuberprufung|access denied|acces refuse|too many requests|robot check|unusual traffic|checking your browser/.test(top)||document.querySelector('iframe[src*="captcha"],iframe[src*="challenges.cloudflare.com"],input[type="password"]'))return {state:'manual'};
- if(['results','scroll','scrollStart','layout','layoutCheck','snapshot'].includes(mode)){ 
+ if(['results','scroll','scrollStart','layout','layoutCheck','snapshot','nextPage','pageCheck'].includes(mode)){ 
    if(!/^\/(fr|de|it|en)\/s(?:\/|$)/.test(path))return {state:'unexpected'};
    // Require a normal search-page marker before any interaction or capture.
    const hasMarker=[...document.querySelectorAll('button,a,[role="button"],h1,h2,label')].some(el=>visible(el)&&/^(enregistrer la recherche|recherche enregistree|suche merken|suche speichern|save search|salva ricerca|recherche avancee|erweiterte suche|advanced search|prix|preis|price|prezzo)$/.test(norm(el.innerText||el.textContent||el.getAttribute('aria-label'))));
@@ -22,7 +22,45 @@ function inspectPage(mode,step=0,expected=null,view=null){
    // Validate the exact search again in the target document; no scroll on a changed route.
    const target=official(expected), actual=official(location.href);
    if(!target||!actual||target.pathname.replace(/\/$/,'')!==actual.pathname.replace(/\/$/,''))return {state:'unexpected'};
-   for(const key of new Set(target.searchParams.keys()))if(JSON.stringify(target.searchParams.getAll(key).sort())!==JSON.stringify(actual.searchParams.getAll(key).sort()))return {state:'unexpected'};
+   // The page number is not a search filter. Verify both the previous and the
+   // requested number while Ricardo is replacing its results in place.
+   const pageOf=u=>u.searchParams.getAll('page').length>1?NaN:Number(u.searchParams.get('page')||1);
+   const page=pageOf(actual), wanted=pageOf(target);
+   if(!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(wanted)||wanted<1)return {state:'unexpected'};
+   if(page!==wanted){
+     if(mode==='pageCheck'&&page===wanted-1)return {state:'waiting',reason:'old_page'};
+     return {state:'unexpected'};
+   }
+   for(const key of new Set(target.searchParams.keys()))if(key!=='page'&&JSON.stringify(target.searchParams.getAll(key).sort())!==JSON.stringify(actual.searchParams.getAll(key).sort()))return {state:'unexpected'};
+   const paging=()=>{
+     const navs=[...document.querySelectorAll('main nav.MuiPagination-root,main nav[aria-label*="pagination" i]')].filter(visible);
+     if(navs.length!==1)return {status:navs.length?'ambiguous':'absent',page};
+     const nav=navs[0];
+     const selected=[...nav.querySelectorAll('button[aria-current="true"],button[aria-current="page"]')].filter(visible);
+     if(selected.length!==1||Number(selected[0].textContent.trim())!==page)return {status:'mismatch',page};
+     const buttons=[...nav.querySelectorAll('button')].filter(visible);
+     const numeric=buttons.filter(b=>b.textContent.trim()===String(page+1));
+     const arrows=buttons.filter(b=>/^(go to next page|page suivante|aller a la page suivante|nachste seite|pagina successiva)$/.test(norm(b.getAttribute('aria-label'))));
+     const disabled=b=>b.disabled||b.getAttribute('aria-disabled')==='true'||b.classList.contains('Mui-disabled');
+     if(numeric.length>1||arrows.length>1)return {status:'ambiguous',page};
+     if(arrows[0]&&disabled(arrows[0]))return {status:'last',page};
+     const button=numeric[0]||arrows[0];
+     if(!button||disabled(button)||button.type!=='button'||button.closest('a,form,[role="dialog"]'))return {status:'unavailable',page};
+     return {status:'next',page,button};
+   };
+   if(mode==='nextPage'||mode==='pageCheck'){
+     if([...document.querySelectorAll('[role="dialog"],dialog[open]')].some(visible))return {state:'dialog'};
+     const {button,status}=paging();
+     if(mode==='nextPage'){
+       if(status!=='next'||step!==page+1)return {state:'blocked',reason:status};
+       button.click();
+       return {state:'requested'};
+     }
+     if(!['next','last','unavailable'].includes(status))return {state:'waiting',reason:'page_number'};
+     const ids=[...document.querySelectorAll('main a[href*="/a/"]')].filter(visible)
+       .map(a=>official(a.href)?.pathname.match(/(?:-|\/)(\d{6,14})\/?$/)?.[1]).filter(Boolean);
+     return {state:'page',page,ids};
+   }
    // Use the native Ricardo view controls, never an article or seller action.
    if(mode==='layout'||mode==='layoutCheck'){
      const requested=step;
@@ -99,14 +137,17 @@ function inspectPage(mode,step=0,expected=null,view=null){
      }
    }
    const capture={cards,unresolved,wrapped:titles.length};
-   if(mode==='snapshot')return {state:'snapshot',...capture};
+   if(mode==='snapshot'){
+     const {status,page:number}=paging();
+     return {state:'snapshot',...capture,pagination:{status,page:number}};
+   }
    const amount=Number(step);
    if(mode==='scroll'&&(!Number.isFinite(amount)||amount<1||amount>700))return {state:'unexpected'};
    const root=document.scrollingElement;
    if(!root)return {state:'waiting',reason:'no_root'};
    const before=root.scrollTop, viewport=root.clientHeight, height=root.scrollHeight;
    if(!Number.isFinite(before)||!Number.isFinite(viewport)||!Number.isFinite(height)||viewport<=0)return {state:'waiting',reason:'no_viewport'};
-   // Only a bounded vertical scroll. No clicks, pagination, requests or persistent timers in Ricardo.
+   // Only a bounded vertical scroll. No requests or persistent timers in Ricardo.
    const next=mode==='scrollStart'?0:Math.min(Math.max(0,height-viewport),before+amount);
    if(typeof root.scrollTo==='function')root.scrollTo({top:next,behavior:'instant'});else root.scrollTop=next;
    if(mode==='scrollStart')return Math.abs(root.scrollTop)<=3?{...capture,state:'ready'}:{state:'waiting',reason:'not_at_top'};

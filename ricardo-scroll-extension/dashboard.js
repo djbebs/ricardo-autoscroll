@@ -7,6 +7,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const iso=()=>new Date().toISOString();
 function event(message){if(session){session.events.push({at:iso(),message});$('log').textContent=session.events.map(e=>`${e.at}  ${e.message}`).join('\n');}}
 function render(){
+ $('pages').disabled=running;
  $('total').textContent=entries.length;$('opened').textContent=opened;$('progress').textContent=`${completed} / ${entries.length}`;$('bar').style.width=(entries.length?100*completed/entries.length:0)+'%';
  $('detect').disabled=running||detecting;$('start').disabled=running||detecting||!entries.length;$('stop').disabled=!running&&!detecting;$('view').disabled=tabId===null;$('delay').disabled=running;$('speed').disabled=running;$('layout').disabled=running;$('download').disabled=running||!lastReport;
  $('list').replaceChildren(...entries.map(item=>{const li=document.createElement('li');const text=document.createElement('span');text.textContent=item.name;const state=document.createElement('span');state.textContent=(item.layoutWarning?'Vue non confirmée · ':'')+(item.state||'En attente');li.append(text,state);
@@ -34,6 +35,9 @@ async function inspect(mode,g,expected=null,step=0){
  const loading=tab.status==='loading';
  if(tab.pendingUrl)return {state:'waiting',reason:'navigation'};
  if(!isRicardo(tab.url))return {state:'manual'};
+ if(mode==='pageCheck'&&expected&&matchesSearch(pageUrl(expected,Number(new URL(expected).searchParams.get('page'))-1),tab.url)
+   && Number(new URL(tab.url).searchParams.get('page')||1)===Number(new URL(expected).searchParams.get('page'))-1)
+   return {state:'waiting',reason:'old_page'};
  if(loading && (!expected || !matchesSearch(expected,tab.url)))
    return {state:'waiting',reason:'tab_loading'};
  if(expected && !matchesSearch(expected,tab.url) && isSearch(tab.url))return {state:'unexpected'};
@@ -53,7 +57,7 @@ async function inspect(mode,g,expected=null,step=0){
  }
 }
 const waitLabels={
- no_url:'adresse de l’onglet indisponible',navigation:'changement de page en cours',
+ old_page:'page précédente encore affichée',page_number:'numéro non confirmé',no_url:'adresse de l’onglet indisponible',navigation:'changement de page en cours',
  tab_loading:'onglet en chargement',no_result:'aucune réponse de la page',
  script_failed:'lecture de la page impossible',no_marker:'repères Ricardo absents',
  no_root:'page en construction',no_viewport:'zone de défilement indisponible',
@@ -91,7 +95,7 @@ async function readStep(mode,expectedState,g,url,record,step=0){
  }
 }
 
-function stateError(state){if(state==='manual')return Error('Connexion ou vérification humaine détectée. Termine-la dans Ricardo, puis relance la détection.');if(state==='unexpected')return Error('Page inattendue. Parcours arrêté.');return Error('Page de résultats non confirmée. Parcours arrêté.');}
+function stateError(state){if(state==='dialog')return Error('Une fenêtre de dialogue est ouverte sur Ricardo.');if(state==='manual')return Error('Connexion ou vérification humaine détectée. Termine-la dans Ricardo, puis relance la détection.');if(state==='unexpected')return Error('Page inattendue. Parcours arrêté.');return Error('Page de résultats non confirmée. Parcours arrêté.');}
 async function waitFor(mode,g,expected=null){let last=null, stable=0,lastFingerprint='';const deadline=Date.now()+20000;
  while(Date.now()<deadline){guard(g);last=await inspect(mode,g,expected);if(last.state==='manual'||last.state==='unexpected')throw stateError(last.state);if(mode==='results'&&last.state==='results')return last;if(mode==='saved'&&last.state==='saved'){const fingerprint=JSON.stringify(last.entries);stable=fingerprint===lastFingerprint?stable+1:0;lastFingerprint=fingerprint;if(stable>=2)return last;}else{stable=0;lastFingerprint='';}await sleep(750);}
  if(mode==='saved'&&last?.state==='saved')return last;throw Error(mode==='saved'?`Aucune recherche reconnue après 20 s (${last?.rows??0} lignes repérées). Ouvre Ricardo pour vérifier la page.`:'Résultats non confirmés après 20 s ('+(waitLabels[last?.reason]||'page non reconnue')+').' );}
@@ -124,16 +128,128 @@ async function chooseLayout(entry,record,url,g){
   event(`${entry.name} · ${label} ${entry.layoutWarning?'non confirmé, affichage actuel conservé':'confirmé'}`);
 }
 
-function updateInventory(sample,record,index){
-  inventory.add(sample,index,iso());
+function updateInventory(sample,record,index,ids){
+  inventory.add(sample,index,iso(),record.number);
+  for(const card of sample.cards||[])ids.add(card.id);
+  record.article_count=ids.size;
   const counts=inventory.stats();
   $('unique').textContent=counts.unique;
   $('duplicates').textContent=counts.duplicates_across_searches;
   record.title_elements_max=Math.max(record.title_elements_max||0,sample.wrapped||0);
 }
-async function scrollSearch(entry,record,url,g,index){
+function pageUrl(url,n){
+ const target=new URL(url);
+ if(n===1)target.searchParams.delete('page');
+ else target.searchParams.set('page',String(n));
+ return target.href;
+}
+async function nextResults(url,number,seen,g){
+ const next=pageUrl(url,number);
+ const r=await inspect('nextPage',g,url,number);
+ guard(g);
+ if(r.state==='manual'||r.state==='unexpected')throw stateError(r.state);
+ if(r.state==='dialog')throw Error('Une fenêtre de dialogue empêche le passage à la page suivante.');
+ if(r.state!=='requested')throw Error('Bouton de la page '+number+' non confirmé. Aucun second clic effectué.');
+ const until=Date.now()+20000;
+ let previous='',reason='numéro de page non confirmé';
+ while(Date.now()<until){
+   await sleep(700);
+   guard(g);
+   const check=await inspect('pageCheck',g,next);
+   guard(g);
+   if(check.state==='manual'||check.state==='unexpected')throw stateError(check.state);
+   if(check.state==='dialog')throw Error('Une fenêtre de dialogue bloque la page '+number+'.');
+   if(check.state!=='page'||check.page!==number){
+     previous='';
+     reason=waitLabels[check.reason]||'numéro de page non confirmé';
+     continue;
+   }
+   const ids=[...new Set(check.ids)].sort();
+   if(!ids.some(id=>!seen.has(id))){
+     previous='';
+     reason=ids.length?'aucune nouvelle annonce détectée':'liste encore vide';
+     continue;
+   }
+   const fingerprint=ids.join(',');
+   if(previous===fingerprint)return next;
+   previous=fingerprint;
+   reason='liste encore en cours de chargement';
+ }
+ throw Error('Page '+number+' non confirmée après 20 s ('+reason+'). Les annonces déjà lues sont conservées.');
+}
+async function collectSearch(entry,record,index,g){
+ let url=safeSearch(entry.url);
+ if(!url)throw Error('Adresse de recherche non reconnue.');
+ url=pageUrl(url,1);
+ const seen=new Set();
+ record.pages=[];
+ record.status='Ouverture';
+ entry.state='Ouverture…';
+ render();
+ const label='Ouverture '+(index+1)+'/'+entries.length+' · '+entry.name;
+ event(label);status(label);
+ await chrome.tabs.update(tabId,{url});
+ await sleep(800);
+ await waitFor('results',g,url);
+ guard(g);
+ record.opened_at=iso();
+ opened++;
+ record.status='Défilement';
+ for(let n=1;n<=session.pages_limit;n++){
+   guard(g);
+   record.current_page=n;
+   const page={number:n,steps:0,distance_px:0,scroll_elapsed_s:0,article_count:0,end_reason:null};
+   record.pages.push(page);
+   const countBefore=record.article_count;
+   const ids=new Set();
+   try{
+     if(n>1){
+       entry.state='Passage à la page '+n+'…';render();
+       event(entry.name+' · '+entry.state);
+       url=await nextResults(url,n,seen,g);
+     }
+     await chooseLayout(entry,page,url,g);
+     guard(g);
+     await scrollSearch(entry,page,url,g,index,ids);
+     guard(g);
+     page.finished=true;
+   }finally{
+     page.article_count=ids.size;
+     page.new_articles=record.article_count-countBefore;
+     for(const id of ids)seen.add(id);
+     record.steps+=page.steps;
+     record.distance_px+=page.distance_px;
+     record.scroll_elapsed_s=Number((record.scroll_elapsed_s+page.scroll_elapsed_s).toFixed(1));
+     record.actual_px_s=record.scroll_elapsed_s?Math.round(record.distance_px/record.scroll_elapsed_s):null;
+     record.end_reason=page.end_reason;
+     record.scroll_started_at??=page.scroll_started_at;
+     record.layout_status=record.pages.every(p=>p.layout_status==='confirmed')?'confirmed':'unconfirmed';
+     record.layout_clicked=record.pages.some(p=>p.layout_clicked);
+     record.layout_detail=page.layout_detail;
+     record.title_elements_max=Math.max(record.title_elements_max||0,page.title_elements_max||0);
+     if(page.reads_while_loading)record.reads_while_loading=(record.reads_while_loading||0)+page.reads_while_loading;
+     if(page.read_delays)(record.read_delays??=[]).push(...page.read_delays);
+   }
+   event(entry.name+' · page '+n+' · '+ids.size+' annonces dont '+page.new_articles+' nouvelles');
+   record.pagination_end=page.pagination?.status||'absent';
+   if(!ids.size){record.pagination_end='empty';break;}
+   if(record.pagination_end!=='next')break;
+   if(n===session.pages_limit)record.pagination_end='limit';
+ }
+ guard(g);
+ record.status='Terminée';
+ completed++;
+ const pages=record.pages.length;
+ const end={limit:'limite atteinte',last:'dernière page',absent:'aucune pagination détectée',empty:'aucune annonce détectée',
+ ambiguous:'pagination ambiguë',mismatch:'numéro non confirmé',unavailable:'suite non confirmée'}[record.pagination_end];
+ entry.state=pages+' page'+(pages>1?'s':'')+' · '+record.article_count+' annonces · '+end;
+ event(entry.name+' · '+entry.state);
+ render();
+}
+
+async function scrollSearch(entry,record,url,g,index,ids){
   const reset=await readStep('scrollStart','ready',g,url,record);
-  updateInventory(reset,record,index);
+  updateInventory(reset,record,index,ids);
   const start=Date.now(),deadline=start+session.duration_s*1000;
   let stableBottom=0,lastHeight=null,stalled=0;
   record.scroll_started_at=iso();
@@ -145,7 +261,7 @@ async function scrollSearch(entry,record,url,g,index){
       const target=Math.min(session.duration_s,tick+1)*session.speed_px_s;
       const step=Math.min(700,Math.max(1,Math.round(target-record.distance_px)));
       const r=await readStep('scroll','scrolled',g,url,record,step);
-      updateInventory(r,record,index);
+      updateInventory(r,record,index,ids);
       record.steps++;
       const moved=Math.max(0,r.after-r.before);
       record.distance_px+=moved;
@@ -156,7 +272,7 @@ async function scrollSearch(entry,record,url,g,index){
       lastHeight=r.height;
       stalled=moved===0&&!r.bottom?stalled+1:0;
       const elapsed=Math.min(session.duration_s,Math.floor((Date.now()-start)/1000));
-      entry.state=`${record.article_count} annonces · ${elapsed}/${session.duration_s} s · ${Math.round(record.distance_px)} px`;
+      entry.state=`Page ${record.number}/${session.pages_limit} · ${record.article_count} annonces · ${elapsed}/${session.duration_s} s · ${Math.round(record.distance_px)} px`;
       render();
       status(`${index+1}/${entries.length} · ${entry.name} · ${entry.state}`);
       if(stableBottom>=3){
@@ -170,7 +286,8 @@ async function scrollSearch(entry,record,url,g,index){
     record.end_reason ||= 'duration_limit';
     // One final read, including cards rendered after the last scroll.
     const last=await readStep('snapshot','snapshot',g,url,record);
-    updateInventory(last,record,index);
+    updateInventory(last,record,index,ids);
+    record.pagination=last.pagination;
     if(!record.article_count)event(`${entry.name} · aucune annonce reconnue sur la page`);
   }finally{
     record.scroll_elapsed_s=Math.round((Date.now()-start)/100)/10;
@@ -179,8 +296,15 @@ async function scrollSearch(entry,record,url,g,index){
 }
 function preview(){
   const q=$('filter').value.toLowerCase().trim();
-  const rows=(lastReport?.articles||[]).filter(a=>!q||a.id.includes(q)||a.title_raw?.toLowerCase().includes(q));
-  $('count').textContent=`${rows.length} annonce(s)`;
+  const rank=new Map((lastReport?.shortlist?.ids||[]).map((id,i)=>[id,i+1]));
+  const selected=$('scope').value==='selected', ship=$('shipping').value;
+  const rows=(lastReport?.articles||[]).filter(a=>
+    (!selected||rank.has(a.id)) &&
+    (ship!=='delivery'||a.shipping_chf!=null) && (ship!=='pickup'||a.pickup_raw) &&
+    (!q||a.id.includes(q)||a.title_raw?.toLowerCase().includes(q)));
+  if(selected)rows.sort((a,b)=>rank.get(a.id)-rank.get(b.id));
+  $('count').textContent=rows.length?rows.length+' annonce'+(rows.length>1?'s':''):'Aucun résultat avec ces filtres.';
+  $('cards').scrollTop=0;
   const parts=rows.map(a=>{
     const row=document.createElement('div');row.className='result';
     const link=document.createElement('a');
@@ -198,7 +322,8 @@ function preview(){
       a.auction_price_chf!=null?`Enchère ${a.auction_price_chf.toFixed(2)} CHF (${a.bid_count??'?'})`:'',
       a.buy_now_chf!=null?`Achat direct ${a.buy_now_chf.toFixed(2)} CHF`:'',
       a.price_chf==null?'Prix non reconnu':'',a.condition_raw,a.shipping_raw,a.pickup_raw,a.end_raw,
-      a.search_indexes.map(i=>lastReport.searches[i-1]?.name).join(', ')].filter(Boolean).join(' · ');
+      a.search_indexes.map(i=>lastReport.searches[i-1]?.name+
+        (a.pages_by_search?.[i]?' · p. '+a.pages_by_search[i].join(', '):'')).join(' / ')].filter(Boolean).join(' · ');
     const photo=document.createElement('div');photo.className='photo';
     const src=photoUrl(a.photo_url);
     photo.textContent='Photo indisponible';
@@ -213,6 +338,18 @@ function preview(){
     open.href=link.href;open.target='_blank';open.rel='noopener noreferrer';
     const actions=document.createElement('div');actions.className='actions';actions.append(open,copy);
     const body=document.createElement('div');body.className='offer';body.append(link,info);
+    const score=a.screening;
+    if(score){
+      const line=(style,text)=>{
+        const el=document.createElement('div');el.className=style;el.textContent=text;body.append(el);
+      };
+      const totals=[];
+      if(score.bid_with_shipping_chf!=null)totals.push('Enchère + port '+score.bid_with_shipping_chf.toFixed(2)+' CHF');
+      if(score.direct_with_shipping_chf!=null)totals.push('Achat direct + port '+score.direct_with_shipping_chf.toFixed(2)+' CHF');
+      if(totals.length)line('cost',totals.join(' · '));
+      if(score.candidate)line('signals','À vérifier · '+score.reasons.join(' · '));
+      if(score.checks.length)line('checks',score.checks.join(' · '));
+    }
     row.append(photo,body,actions);return row;
   });
   $('cards').replaceChildren(...parts);
@@ -224,7 +361,7 @@ function showInterruption(report){
  const row=report.searches.find(r=>r.status==='Interrompue');
  const manual=report.status==='Arrêt manuel';
  const title=manual?'Arrêt manuel':'Collecte interrompue';
- $('stopHeading').textContent=title+(row?' · '+row.name:'');
+ $('stopHeading').textContent=title+(row?' · '+row.name:'')+(row?.error_page?' · page '+row.error_page:'');
  let reason=row?.error||report.error||'Le journal ne précise pas le motif de cet arrêt.';
  // Translate the previous release's combined loading / unavailable URL code.
  if(report.version==='0.5.1' && reason.includes('onglet en chargement après plusieurs essais')){
@@ -235,12 +372,20 @@ function showInterruption(report){
  if(manual)action='Tu peux démarrer une nouvelle collecte quand tu le souhaites.';
  else if(/vérification humaine|connexion/i.test(reason))action='Termine la vérification dans Ricardo avant de relancer la détection.';
  else if(/fermé/i.test(reason))action='Clique sur « Détecter mes recherches » pour rouvrir Ricardo.';
- else if(report.version==='0.5.1' && report.error?.includes('onglet en chargement'))action='Relance la collecte avec la V0.5.3.';
+ else if(report.version==='0.5.1' && report.error?.includes('onglet en chargement'))action='Relance la collecte avec la V0.6.';
  const n=report.collection?.unique;
  $('stopAction').textContent=(n!=null?n+' annonce'+(n===1?' conservée. ':'s conservées. '):'')+action;
 }
 function showReport(report){
+  shortlist(report);
   showInterruption(report);
+  const n=report.shortlist?.count||0;
+  $('selectionSummary').textContent=n+' piste'+(n===1?'':'s')+' à vérifier sur '+(report.articles?.length||0)+' annonces';
+  $('scope').value=n?'selected':'all';
+  $('shipping').value='';
+  $('coverage').textContent=report.pages_completed!=null?
+    report.pages_completed+' page(s) parcourue(s) · '+report.collection.duplicates_across_pages+' doublon(s) entre pages · '+report.pages_limit+' page(s) max. par recherche':'';
+
   lastReport=report;
   const counts=report.collection;
   $('reportTitle').textContent=(counts?'Annonces du dernier parcours':'Ancien diagnostic')+' · V'+report.version;
@@ -259,16 +404,18 @@ function showReport(report){
   render();
 }
 $('filter').oninput=preview;
+$('scope').onchange=preview;
+$('shipping').onchange=preview;
 async function start(){
  if(running||detecting||!entries.length)return;
  // Refresh a completed batch before rerunning, without reusing stale favourite URLs.
  if(opened>0){await detect();if(!entries.length||cancelled||running||detecting)return;}
- running=true;cancelled=false;const g=++generation;opened=0;completed=0;entries.forEach(e=>{e.state='En attente';e.layoutWarning=false;e.failure=null;});session={version:'0.5.3',batch_id:'RS-'+iso().replace(/[^0-9]/g,''),currency:'CHF',scope:'rendered_results_current_page',layout:$('layout').value==='grid'?'grid':'list',started_at:iso(),ended_at:null,duration_s:Number($('delay').value),speed_px_s:Number($('speed').value),total:entries.length,opened:0,completed:0,status:'En cours',searches:entries.map(e=>({name:e.name,status:'En attente',opened_at:null,scroll_started_at:null,scroll_elapsed_s:0,steps:0,article_count:0,distance_px:0,end_reason:null})),events:[]};
+ running=true;cancelled=false;const g=++generation;opened=0;completed=0;entries.forEach(e=>{e.state='En attente';e.layoutWarning=false;e.failure=null;});session={version:'0.6.0',batch_id:'RS-'+iso().replace(/[^0-9]/g,''),currency:'CHF',scope:'rendered_search_pages',pages_limit:[1,2,3,5,10].includes(Number($('pages').value))?Number($('pages').value):3,layout:$('layout').value==='grid'?'grid':'list',started_at:iso(),ended_at:null,duration_s:Number($('delay').value),speed_px_s:Number($('speed').value),total:entries.length,opened:0,completed:0,status:'En cours',searches:entries.map(e=>({name:e.name,status:'En attente',opened_at:null,scroll_started_at:null,scroll_elapsed_s:0,steps:0,article_count:0,distance_px:0,end_reason:null})),events:[]};
  inventory=newCollection(session);
  $('unique').textContent='0';$('duplicates').textContent='0';
  $('interruption').hidden=true;
  $('browser').hidden=true;$('reportTitle').textContent='Collecte en cours';
- $('quality').textContent='';$('summary').textContent='';
+ $('quality').textContent='';$('summary').textContent='';$('coverage').textContent='';
  let returnId=null;
  render();event(`Début de session : ${entries.length} recherches`);try{
  const first=await getTab();if(!isSaved(first.url))throw Error('Clique sur Détecter mes recherches avant un nouveau parcours.');
@@ -283,10 +430,13 @@ async function start(){
    await chrome.tabs.update(tabId,{active:true});
    event('Onglet Ricardo au premier plan pour charger les photos.');
  }
- for(let i=0;i<entries.length;i++){guard(g);const entry=entries[i],record=session.searches[i];const url=safeSearch(entry.url);if(!url)throw Error('Adresse de recherche non reconnue.');entry.state='Ouverture…';record.status='Ouverture';render();event(`Ouverture ${i+1}/${entries.length} : ${entry.name}`);status(`Ouverture ${i+1}/${entries.length} : ${entry.name}`);await chrome.tabs.update(tabId,{url});await sleep(800);await waitFor('results',g,url);guard(g);record.opened_at=iso();record.status='Défilement';opened++;await chooseLayout(entry,record,url,g);guard(g);await scrollSearch(entry,record,url,g,i);guard(g);completed++;record.status='Terminée';entry.state=record.end_reason==='page_end'?'Fin de page':record.end_reason==='already_at_bottom'?'Déjà en bas / page courte':'Durée atteinte';entry.state+=` · ${record.article_count} annonces · ${Math.round(record.distance_px)} px`;event(`${entry.name} : ${entry.state}, ${record.scroll_elapsed_s} s`);render();}
- session.status=session.searches.some(r=>r.article_count===0)?'À vérifier':'Terminée';
+ for(let i=0;i<entries.length;i++){
+   guard(g);
+   await collectSearch(entries[i],session.searches[i],i,g);
+ }
+ session.status=session.searches.some(r=>r.article_count===0||['empty','mismatch','ambiguous','unavailable'].includes(r.pagination_end))?'À vérifier':'Terminée';
  const confirmed=session.searches.filter(r=>r.layout_status==='confirmed').length;
- status(`Parcours terminé · ${completed}/${entries.length} recherches parcourues. ${session.layout==='list'?'Liste horizontale':'Vue en tuiles'} confirmée sur ${confirmed}/${entries.length}. ${session.status==="À vérifier"?"Au moins une recherche sans annonce reconnue.":""}`);
+ status(`Parcours terminé · ${completed}/${entries.length} recherches parcourues. ${session.layout==='list'?'Liste horizontale':'Vue en tuiles'} confirmée sur ${confirmed}/${entries.length}. ${session.status==="À vérifier"?"Vérifie les indications de pagination dans la liste.":""}`);
  }catch(e){
    const closed=tabId===null;
    const stopped=cancelled&&!closed;
@@ -299,16 +449,17 @@ async function start(){
    if(idx>=0){
      const record=session.searches[idx];
      record.error=message;
+     record.error_page=record.current_page||1;
      record.error_phase=e.phase||record.status;
      record.error_code=e.code||(closed?'tab_closed':stopped?'manual_stop':'error');
      if(e.wait_s!=null)record.wait_s=e.wait_s;
      record.status='Interrompue';
      record.end_reason=stopped?'manual_stop':'error';
      entries[idx].state=stopped?'Arrêt manuel':'Interrompue';
-     entries[idx].failure=message;
+     entries[idx].failure='Page '+record.error_page+' · '+message;
    }
    status(completed+'/'+entries.length+' parcourues. '+(idx>=0?entries[idx].name+' · ':'')+message);
- }finally{inventory.finish();inventory=null;session.ended_at=iso();session.opened=opened;session.completed=completed;event(`Fin de session : ${session.status}`);if(returnId!=null && tabId!==null && !cancelled && !/vérification humaine|connexion|dialogue|inattendue/i.test(session.error||'')){
+ }finally{inventory.finish();session.pages_completed=session.searches.reduce((n,r)=>n+(r.pages||[]).filter(p=>p.finished).length,0);inventory=null;session.ended_at=iso();session.opened=opened;session.completed=completed;event(`Fin de session : ${session.status}`);if(returnId!=null && tabId!==null && !cancelled && !/vérification humaine|connexion|dialogue|inattendue/i.test(session.error||'')){
    try{
      const current=await chrome.tabs.get(tabId);
      if(current.active&&isSearch(current.url))await chrome.tabs.update(returnId,{active:true});
@@ -317,4 +468,4 @@ async function start(){
  running=false;const finished=session;session=null;showReport(finished);try{await chrome.storage.local.set({lastScrollReport:finished});}catch{status('Sauvegarde locale impossible. Télécharge le JSON maintenant.');}render();}}
 $('detect').onclick=detect;$('start').onclick=start;$('stop').onclick=()=>{cancelled=true;generation++;status('Arrêt demandé. Aucune autre recherche ne sera ouverte.');};$('view').onclick=()=>focusRicardo().catch(e=>status(e.message));$('download').onclick=()=>{if(!lastReport)return;const url=URL.createObjectURL(new Blob([JSON.stringify(lastReport,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`Ricardo-Scroll-${lastReport.version}-${lastReport.started_at.replace(/[:.]/g,'-')}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 chrome.tabs.onRemoved.addListener(id=>{if(id===tabId){tabId=null;cancelled=true;generation++;status('Onglet Ricardo fermé. Parcours arrêté.');render();}});
-render();(async()=>{try{const {lastScrollReport}=await chrome.storage.local.get('lastScrollReport');if(['0.4.0','0.4.1','0.5.0','0.5.1','0.5.2','0.5.3'].includes(lastScrollReport?.version))showReport(repairReport(lastScrollReport));}catch{}await detect();})();
+render();(async()=>{try{const {lastScrollReport}=await chrome.storage.local.get('lastScrollReport');if(['0.4.0','0.4.1','0.5.0','0.5.1','0.5.2','0.5.3','0.6.0'].includes(lastScrollReport?.version))showReport(repairReport(lastScrollReport));}catch{}await detect();})();

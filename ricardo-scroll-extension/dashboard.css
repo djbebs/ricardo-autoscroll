@@ -22,3 +22,10 @@ li.failed span:last-of-type{color:#8b3218;font-weight:650}
 #interruption{border:1px solid #edb996;border-left:4px solid #b44922;border-radius:9px;background:#fff8f2;padding:14px 16px;margin:16px 0;color:#782d17;overflow-wrap:anywhere}
 #interruption p{margin:4px 0 0;color:#682916}
 #interruption #stopAction{color:#33425b;font-size:14px}
+.review{background:#eef7f5;border-left:4px solid #08776e;border-radius:8px;padding:14px 16px;margin-top:18px;color:#075e57}
+.review p{margin:4px 0 0;font-size:13px}
+#coverage{color:#344962;font-size:14px}
+.cost{color:#0a665f;font-weight:650;font-variant-numeric:tabular-nums}
+.signals,.checks{font-size:13px;overflow-wrap:anywhere}.signals{color:#334963}.checks{color:#865014}
+#scope,#shipping{font-size:14px}#filter{flex-basis:180px}
+#cards{max-height:72vh}
