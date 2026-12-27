@@ -5,8 +5,8 @@ async function setup({detailLimit="",onDetail=null,challenge=false,stop=false,la
  const nodes={};const node=()=>({textContent:'',style:{},value:'',children:[],replaceChildren(...c){this.children=c;},append(...c){this.children.push(...c);},click(){}});
  const document={getElementById(id){if(!nodes[id])nodes[id]=node();return nodes[id];},createElement:node};document.getElementById('delay').value='10';document.getElementById('speed').value='300';
  document.getElementById('detailLimit').value=detailLimit;document.getElementById('pages').value=String(maxPages);
- let context,nextClicks=0,checks=0;
- const chrome={tabs:{getCurrent:async()=>({id:2,active:true,windowId:4}),create:async({url})=>{tabUrl=url;return{id:1};},get:async()=>({id:1,url:missingUrl&&scrollCalls?undefined:tabUrl,active:true,windowId:4,status:loading&&scrollCalls?'loading':'complete',pendingUrl:pending&&scrollCalls?'https://ricardo.ch/fr/s/other/':undefined}),update:async(id,{url,active})=>{if(active)focus.push(id);if(url){tabUrl=url;offset=0;updates.push(url);}},onRemoved:{addListener(fn){this.close=fn;}}},scripting:{executeScript:async({args})=>{const [mode]=args;
+ let detailUrl,context,nextClicks=0,checks=0;
+ const chrome={tabs:{getCurrent:async()=>({id:2,active:true,windowId:4}),create:async({url})=>{if(new URL(url).pathname.startsWith('/fr/a/')){detailUrl=url;return{id:3};}tabUrl=url;return{id:1};},get:async id=>id===3?{id,url:detailUrl,status:"complete"}:({id:1,url:missingUrl&&scrollCalls?undefined:tabUrl,active:true,windowId:4,status:loading&&scrollCalls?'loading':'complete',pendingUrl:pending&&scrollCalls?'https://ricardo.ch/fr/s/other/':undefined}),update:async(id,{url,active})=>{if(active)focus.push(id);if(url){if(id===3)detailUrl=url;else tabUrl=url;offset=0;updates.push(url);}},onRemoved:{addListener(fn){this.close=fn;}}},scripting:{executeScript:async({args})=>{const [mode]=args;
  if(onDetail&&/^\d+$/.test(mode))return [{result:onDetail(mode,nodes)}];
  if(available){
   const page=Number(new URL(tabUrl).searchParams.get('page')||1);
@@ -216,7 +216,7 @@ test('stop at CAPTCHA after first detail, restore v0.6 without rescanning, skip 
  const resumed=await setup({stored:report,detailLimit:'all',onDetail:id=>{ids.add(id);return samplePage;}});
  await resumed.nodes.readDetails.onclick();
  assert(!ids.has(first));assert.equal(ids.size,2);
- assert.equal(report.version,'0.6.0');assert.equal(report.detail_run.version,'0.7.0');
+ assert.equal(report.version,'0.6.0');assert.equal(report.detail_run.version,'0.7.1');
 });
 test('late verification before next navigation stops in the same tab',async()=>{
  let reads=0;
@@ -239,4 +239,47 @@ test('disabled or interrupted search never triggers a detail navigation',async()
    const {report}=await setup({...options,onDetail:()=>{throw Error('should never be called');}});
    assert(!report.detail_run);
  }
+});
+test('favorite counts include shared listings once, combined view is unique',async()=>{
+ const {nodes,report}=await setup({available:1});
+ assert.deepEqual(nodes.favorite.children.map(n=>n.textContent),['Toutes les recherches (3)','A (2)','B (2)']);
+ const shared=report.articles.find(a=>a.search_indexes.length===2);
+ for(const selection of ['1','2','']){
+   nodes.favorite.value=selection;nodes.favorite.onchange();
+   assert.equal(nodes.cards.children.length,selection?2:3);
+   assert.equal(nodes.cards.children.filter(row=>row.children[1].children[1].textContent.includes(shared.id)).length,1);
+ }
+ assert.equal(report.articles.length,3);
+});
+test('filter intersects text, scope, shipping and pickup with one-based report indexes',async()=>{
+ const {report}=await setup({available:1});
+ const single=report.articles.find(a=>a.search_indexes.join()==='2');
+ single.shipping_chf=0;single.pickup_raw='Retrait';single.title_raw='Test';
+ report.version='0.7.0';report.searches[1].name='Mon favori';
+ const {nodes}=await setup({stored:report});
+ nodes.favorite.value='2';nodes.favorite.onchange();
+ nodes.filter.value=single.id;nodes.filter.oninput();
+ assert.equal(nodes.cards.children.length,0);
+ nodes.scope.value='all';nodes.scope.onchange();
+ assert.equal(nodes.count.textContent,'1 annonce');
+ assert.equal(nodes.favorite.children[2].textContent,'Mon favori (1)');
+ for(const ship of ['delivery','pickup']){
+   nodes.shipping.value=ship;nodes.shipping.onchange();
+   assert.equal(nodes.cards.children.length,1);
+ }
+ nodes.favorite.value='1';nodes.favorite.onchange();
+ assert.equal(nodes.cards.children.length,0);
+ assert.match(nodes.count.textContent,/Aucun résultat/);
+});
+test('reading keeps favorite filter and processes the full shortlist, new scan resets filter',async()=>{
+ const {nodes,report}=await setup({available:1,detailLimit:'0',onDetail:()=>samplePage});
+ nodes.favorite.value='1';nodes.scope.value='read';nodes.favorite.onchange();
+ assert.equal(nodes.cards.children.length,0);
+ nodes.detailLimit.value='all';nodes.detailLimit.onchange();
+ await nodes.readDetails.onclick();
+ assert.equal(report.detail_run.read,3);
+ assert.equal(nodes.favorite.value,'1');assert.equal(nodes.scope.value,'read');
+ assert.equal(nodes.cards.children.length,2);
+ nodes.detailLimit.value='0';await nodes.start.onclick();
+ assert.equal(nodes.favorite.value,'');assert.equal(nodes.cards.children.length,3);
 });

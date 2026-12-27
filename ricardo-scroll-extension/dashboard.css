@@ -27,7 +27,7 @@ li.failed span:last-of-type{color:#8b3218;font-weight:650}
 #coverage{color:#344962;font-size:14px}
 .cost{color:#0a665f;font-weight:650;font-variant-numeric:tabular-nums}
 .signals,.checks{font-size:13px;overflow-wrap:anywhere}.signals{color:#334963}.checks{color:#865014}
-#scope,#shipping{font-size:14px}#filter{flex-basis:180px}
+#scope,#favorite,#shipping{font-size:14px;max-width:100%;min-width:0}#favorite{max-width:min(100%,310px);text-overflow:ellipsis}#filter{flex-basis:180px}
 #cards{max-height:72vh}
 #readDetails{background:#086b64;color:white;border:0;font-size:14px}
 #detailStatus{flex:1 1 190px;font-size:14px;font-weight:600;overflow-wrap:anywhere}
@@ -35,3 +35,7 @@ li.failed span:last-of-type{color:#8b3218;font-weight:650}
 .offer .facts{font-weight:650;overflow-wrap:anywhere}
 .offer details{margin:2px 0;font-size:14px}
 .description{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;padding:12px;background:#f3f6fa;border-radius:8px}
+
+#browser>.toolbar{gap:8px}
+#browser>.toolbar select{padding:10px}
+@media(max-width:760px){#browser>.toolbar select{flex:1 1 190px;max-width:100%}}

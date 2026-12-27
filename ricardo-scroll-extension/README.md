@@ -1,14 +1,20 @@
-# Ricardo Scroll V0.7
+# Ricardo Scroll V0.7.1
 
 Extension Chrome Manifest V3. Elle parcourt les pages de chaque recherche favorite, regroupe les annonces par identifiant Ricardo et propose des pistes à vérifier.
 
 ## Installation et test
 
 1. Ferme l’ancien tableau de bord. Décompresse le ZIP et copie tout le contenu de ricardo-scroll-extension dans le dossier déjà chargé par Chrome, y compris le nouveau fichier details.js.
-2. Dans chrome://extensions/ clique sur la flèche circulaire de Ricardo Scroll et vérifie la version 0.7.0. Pour une première installation, active le mode développeur et charge le dossier contenant manifest.json.
+2. Dans chrome://extensions/ clique sur la flèche circulaire de Ricardo Scroll et vérifie la version 0.7.1. Pour une première installation, active le mode développeur et charge le dossier contenant manifest.json.
 3. Clique sur R dans ton profil connecté à Ricardo. Le dernier rapport présent dans le même profil est automatiquement reclassé. Une ancienne collecte conserve son numéro de version et ne contient que ses pages d’origine.
 4. Si le rapport V0.6 est encore enregistré, utilise directement « Lire les 10 fiches de la sélection ». L’extension garde la version d’origine du rapport. Le filtre « Fiches lues » donne accès aux résultats et la ligne « Fiche Ricardo » affiche la description disponible.
 5. Pour un nouveau rapport, clique sur « Démarrer la collecte ». Laisse Ricardo au premier plan pour les photos et garde le tableau de bord ouvert. Pour interrompre, reviens au tableau de bord et clique sur « Arrêter ». Télécharge le JSON pour garder le rapport avant le prochain parcours.
+
+## Filtrer par recherche favorite
+
+Choisis une recherche dans le menu « Toutes les recherches » du rapport. Le nombre entre parenthèses tient compte de la présélection, des fiches lues, du mode de remise et du texte saisi. Une annonce commune figure dans chacun des favoris concernés et une seule fois dans la vue globale. Les noms correspondent aux recherches du rapport enregistré, même si tes favoris ont changé depuis.
+
+Le choix reste actif après la lecture des fiches du même rapport. Une nouvelle collecte réinitialise les filtres. Le filtre agit sur la liste affichée. Le parcours, la file de lecture des fiches et l’export JSON gardent leur périmètre complet.
 
 ## Lecture des fiches
 

@@ -295,14 +295,44 @@ async function scrollSearch(entry,record,url,g,index,ids){
     record.actual_px_s=record.scroll_elapsed_s?Math.round(record.distance_px/record.scroll_elapsed_s):null;
   }
 }
+function setupFavorites(searches){
+  const menu=$('favorite');
+  menu.replaceChildren(...['Toutes les recherches',...searches.map(s=>s.name)].map((label,index)=>{
+    const option=document.createElement('option');
+    option.value=index?String(index):'';
+    option.textContent=label;
+    return option;
+  }));
+  menu.value='';
+}
+
+function filterByFavorite(rows){
+  const menu=$('favorite');
+  const selected=Number(menu.value);
+  const searches=lastReport?.searches||[];
+  const counts=Array(searches.length+1).fill(0);
+  // Count against the other filters. A shared article belongs to each
+  // matching search but only appears once in the combined list.
+  counts[0]=rows.length;
+  for(const a of rows){
+    for(const i of new Set(a.search_indexes))if(i>0&&i<counts.length)counts[i]++;
+  }
+  Array.from(menu.children).forEach((option,i)=>{
+    const name=i?searches[i-1].name:'Toutes les recherches';
+    option.textContent=name+' ('+counts[i]+')';
+  });
+  return selected?rows.filter(a=>a.search_indexes.includes(selected)):rows;
+}
+
 function preview(){
   const q=$('filter').value.toLowerCase().trim();
   const rank=new Map((lastReport?.shortlist?.ids||[]).map((id,i)=>[id,i+1]));
   const scope=$('scope').value,selected=scope!=='all', ship=$('shipping').value;
-  const rows=(lastReport?.articles||[]).filter(a=>
+  const matches=(lastReport?.articles||[]).filter(a=>
     (!selected||rank.has(a.id)) && (scope!=='read'||a.detail) &&
     (ship!=='delivery'||(a.detail?a.detail.options.some(o=>o.kind==='shipping'&&o.fee_chf!=null):a.shipping_chf!=null)) && (ship!=='pickup'||(a.detail?a.detail.options.some(o=>o.kind==='pickup'):a.pickup_raw)) &&
     (!q||a.id.includes(q)||[a.title_raw,a.detail?.brand_raw,a.detail?.model_raw,a.detail?.description_raw].some(v=>v?.toLowerCase().includes(q))));
+  const rows=filterByFavorite(matches);
   if(selected)rows.sort((a,b)=>rank.get(a.id)-rank.get(b.id));
   $('count').textContent=rows.length?rows.length+' annonce'+(rows.length>1?'s':''):'Aucun résultat avec ces filtres.';
   $('cards').scrollTop=0;
@@ -387,8 +417,12 @@ function showReport(report){
   showInterruption(report);
   const n=report.shortlist?.count||0;
   $('selectionSummary').textContent=n+' piste'+(n===1?'':'s')+' à vérifier sur '+(report.articles?.length||0)+' annonces';
-  $('scope').value=n?'selected':'all';
-  $('shipping').value='';
+  if(report!==lastReport){
+    $('scope').value=n?'selected':'all';
+    $('shipping').value='';
+    $('filter').value='';
+    setupFavorites(report.searches);
+  }
   $('coverage').textContent=report.pages_completed!=null?
     report.pages_completed+' page(s) parcourue(s) · '+report.collection.duplicates_across_pages+' doublon(s) entre pages · '+report.pages_limit+' page(s) max. par recherche':'';
 
@@ -404,7 +438,6 @@ function showReport(report){
     $('quality').textContent=`${counts.unique} annonces uniques · ${counts.with_photo} avec photo · ${counts.missing_price} prix non reconnus · ${counts.missing_title} titres absents · ${counts.possible_truncations} titres possiblement tronqués`;
     if(report.corrected_titles)$('quality').textContent+=' · '+report.corrected_titles+' titres récupérés depuis le texte des annonces';
     $('quality').className=(!counts.unique||counts.missing_title||counts.missing_price||counts.possible_truncations)?'warn':'';
-    $('filter').value='';
     preview();
   }
   render();
@@ -412,11 +445,12 @@ function showReport(report){
 $('filter').oninput=preview;
 $('scope').onchange=preview;
 $('shipping').onchange=preview;
+$('favorite').onchange=preview;
 async function start(){
  if(running||detecting||!entries.length)return;
  // Refresh a completed batch before rerunning, without reusing stale favourite URLs.
  if(opened>0){await detect();if(!entries.length||cancelled||running||detecting)return;}
- running=true;cancelled=false;const g=++generation;opened=0;completed=0;entries.forEach(e=>{e.state='En attente';e.layoutWarning=false;e.failure=null;});session={version:'0.7.0',batch_id:'RS-'+iso().replace(/[^0-9]/g,''),currency:'CHF',scope:'rendered_search_pages',pages_limit:[1,2,3,5,10].includes(Number($('pages').value))?Number($('pages').value):3,layout:$('layout').value==='grid'?'grid':'list',started_at:iso(),ended_at:null,duration_s:Number($('delay').value),speed_px_s:Number($('speed').value),total:entries.length,opened:0,completed:0,status:'En cours',searches:entries.map(e=>({name:e.name,status:'En attente',opened_at:null,scroll_started_at:null,scroll_elapsed_s:0,steps:0,article_count:0,distance_px:0,end_reason:null})),events:[]};
+ running=true;cancelled=false;const g=++generation;opened=0;completed=0;entries.forEach(e=>{e.state='En attente';e.layoutWarning=false;e.failure=null;});session={version:'0.7.1',batch_id:'RS-'+iso().replace(/[^0-9]/g,''),currency:'CHF',scope:'rendered_search_pages',pages_limit:[1,2,3,5,10].includes(Number($('pages').value))?Number($('pages').value):3,layout:$('layout').value==='grid'?'grid':'list',started_at:iso(),ended_at:null,duration_s:Number($('delay').value),speed_px_s:Number($('speed').value),total:entries.length,opened:0,completed:0,status:'En cours',searches:entries.map(e=>({name:e.name,status:'En attente',opened_at:null,scroll_started_at:null,scroll_elapsed_s:0,steps:0,article_count:0,distance_px:0,end_reason:null})),events:[]};
  inventory=newCollection(session);
  $('unique').textContent='0';$('duplicates').textContent='0';
  $('interruption').hidden=true;
@@ -480,7 +514,7 @@ async function start(){
  }}
 $('detect').onclick=detect;$('start').onclick=start;$('stop').onclick=()=>{cancelled=true;generation++;status('Arrêt demandé. Aucune autre page ne sera ouverte.');};$('view').onclick=()=>focusRicardo().catch(e=>status(e.message));$('download').onclick=()=>{if(!lastReport)return;const url=URL.createObjectURL(new Blob([JSON.stringify(lastReport,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download=`Ricardo-Scroll-${lastReport.detail_run?.version||lastReport.version}-${lastReport.started_at.replace(/[:.]/g,'-')}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 chrome.tabs.onRemoved.addListener(id=>{if(id===tabId){tabId=null;if(running&&!session){render();return;}cancelled=true;generation++;status('Onglet Ricardo fermé. Parcours arrêté.');render();}});
-render();(async()=>{try{const {lastScrollReport}=await chrome.storage.local.get('lastScrollReport');if(['0.4.0','0.4.1','0.5.0','0.5.1','0.5.2','0.5.3','0.6.0','0.7.0'].includes(lastScrollReport?.version))showReport(repairReport(lastScrollReport));}catch{}await detect();})();
+render();(async()=>{try{const {lastScrollReport}=await chrome.storage.local.get('lastScrollReport');if(['0.4.0','0.4.1','0.5.0','0.5.1','0.5.2','0.5.3','0.6.0','0.7.0','0.7.1'].includes(lastScrollReport?.version))showReport(repairReport(lastScrollReport));}catch{}await detect();})();
 
 function remainingOffers(report){
  const index=new Map((report?.articles||[]).map(a=>[a.id,a]));
@@ -561,7 +595,7 @@ async function runDetails(){
  if(!queue.length)return;
  running=true;cancelled=false;
  const g=++generation;
- const run=report.detail_run={version:'0.7.0',started_at:iso(),status:'Lecture en cours',planned:queue.length,read:0};
+ const run=report.detail_run={version:'0.7.1',started_at:iso(),status:'Lecture en cours',planned:queue.length,read:0};
  const checkpoint=async()=>{
    try{await chrome.storage.local.set({lastScrollReport:report});}
    catch{run.storage_warning='Sauvegarde locale impossible. Télécharge le JSON avant de fermer.';}

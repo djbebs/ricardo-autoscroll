@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Ricardo Scroll V0.7.0</title>
+  <title>Ricardo Scroll V0.7.1</title>
   <link rel="stylesheet" href="dashboard.css">
 </head>
 <body><main>
-  <header><h1>Ricardo Scroll</h1><span>V0.7.0</span></header>
+  <header><h1>Ricardo Scroll</h1><span>V0.7.1</span></header>
   <section class="toolbar">
     <button id="detect">Détecter mes recherches</button><button id="view" disabled>Voir Ricardo</button>
   </section>
@@ -51,9 +51,10 @@
       </div>
       <div class="toolbar">
         <select id="scope" aria-label="Afficher les annonces"><option value="selected">Présélection</option><option value="read">Fiches lues</option><option value="all">Toutes les annonces</option></select>
+        <select id="favorite" aria-label="Recherche favorite"><option value="">Toutes les recherches</option></select>
         <select id="shipping" aria-label="Mode de remise"><option value="">Toute remise</option><option value="delivery">Envoi chiffré</option><option value="pickup">Retrait indiqué</option></select>
-        <input type="search" id="filter" placeholder="Titre, modèle, description ou ID" aria-label="Filtrer les annonces"><span id="count"></span></div>
-      <p class="note">Les sous-totaux utilisent les prix de la fiche si reconnus, sinon ceux de la liste. Le trajet et les autres frais restent à chiffrer. Vérifie le montant et la disponibilité sur Ricardo avant toute enchère.</p>
+        <input type="search" id="filter" placeholder="Titre, modèle, description ou ID" aria-label="Filtrer les annonces"><span id="count" role="status"></span></div>
+      <p class="note">Les filtres modifient uniquement la liste affichée. Les sous-totaux utilisent les prix de la fiche si reconnus, sinon ceux de la liste. Le trajet et les autres frais restent à chiffrer. Vérifie le montant et la disponibilité sur Ricardo avant toute enchère.</p>
       <div id="cards"></div>
     </section>
   </section>
